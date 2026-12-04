@@ -391,7 +391,13 @@ def cmd_tui(a, cfg):
     try:
         from .tui import run
     except ImportError:
-        print("La interfaz necesita 'textual'. Instálala (sudo apt install python3-textual) o usa los subcomandos (riendas -h).")
+        try:
+            from importlib.metadata import version
+            v = version("textual")
+            print(f"Tu textual ({v}) es demasiado viejo para la interfaz de terminal (hace falta 0.61+).")
+        except Exception:  # noqa: BLE001
+            print("La interfaz de terminal necesita 'textual' (sudo apt install python3-textual).")
+        print("Usa la ventana gráfica:  riendas gui    o los subcomandos:  riendas -h")
         return 1
     run(cfg)
 

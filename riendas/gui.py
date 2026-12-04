@@ -868,7 +868,10 @@ class App(Adw.Application):
         if hasattr(css, "load_from_string"):  # GTK 4.12+
             css.load_from_string(CSS.decode())
         else:
-            css.load_from_data(CSS, -1)
+            try:
+                css.load_from_data(CSS)  # PyGObject con override (Debian 12)
+            except TypeError:
+                css.load_from_data(CSS, -1)
         Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def do_activate(self) -> None:

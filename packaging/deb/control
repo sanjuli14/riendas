@@ -4,7 +4,7 @@ Section: utils
 Priority: optional
 Architecture: all
 Depends: python3 (>= 3.11), python3-psutil (>= 5.9), systemd, libnotify-bin
-Recommends: python3-textual, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-gtk-3.0,
+Recommends: python3-textual (>= 0.61), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-gtk-3.0,
  gir1.2-ayatanaappindicator3-0.1, pkexec | policykit-1
 Suggests: earlyoom, gnome-shell-extension-appindicator
 Maintainer: Julio Cesar García García <sanjuli14@users.noreply.github.com>

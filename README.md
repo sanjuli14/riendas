@@ -80,6 +80,7 @@ Muestra el % de RAM junto al reloj (el ícono se pone rojo si queda menos del 15
 ```bash
 riendas
 ```
+> Necesita `textual` 0.61 o superior. Debian 13 lo trae; Ubuntu 24.04 trae uno demasiado viejo, así que ahí usa `riendas gui` o instala textual con pip (opción 2 o 3).
 | Tecla | Acción |
 |---|---|
 | `1` `2` `3` `4` | Vistas: procesos · puertos · huérfanos · grupos con límite |

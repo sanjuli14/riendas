@@ -36,6 +36,7 @@ jobs:
     needs: deb
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         image: ["debian:bookworm", "debian:trixie", "ubuntu:24.04"]
     container: ${{ matrix.image }}
@@ -56,7 +57,7 @@ jobs:
           riendas config --init
           riendas top -n 5
           riendas doctor || true
-          python3 -c "import riendas.tui" || echo "textual no disponible en ${{ matrix.image }}"
+          python3 -c "import riendas.tui" && echo "interfaz de terminal ok" || echo "textual no disponible o muy viejo en ${{ matrix.image }}"
       - name: Probar la ventana (GTK4 + libadwaita) en una pantalla virtual
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y libgtk-4-bin dbus
