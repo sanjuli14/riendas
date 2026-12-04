@@ -189,6 +189,14 @@ def cmd_run(a, cfg):
 
 
 def cmd_ia(a, cfg):
+    if getattr(a, "ventana", False):
+        from .actions import open_ai_terminal
+        try:
+            print(f"Terminal IA abierta en {open_ai_terminal()}")
+        except RuntimeError as e:
+            print(e)
+            return 1
+        return 0
     _check_systemd()
     lim = _lim(a, cfg)
     shell = os.environ.get("SHELL", "/bin/bash")
@@ -255,32 +263,9 @@ def cmd_stop(a, cfg):
 
 
 def cmd_panic(a, cfg):
+    from .actions import panic
     from .watch import notify
-    stopped = []
-    for s in limits.list_scopes():
-        try:
-            limits.stop_scope(s.unit)
-            stopped.append(f"{s.unit} ({human(s.mem_current)})")
-        except RuntimeError:
-            pass
-    msg = f"Parados {len(stopped)} grupos de IA" if stopped else "No había grupos de IA activos"
-    if a.hard:
-        procs = snapshot()
-        anc = my_ancestors()
-        cands = [p for p in procs if p.user == MY_USER
-                 and not is_protected(p, cfg["protected"]["names"], anc)]
-        if cands:
-            v = max(cands, key=lambda p: p.rss)
-            try:
-                kill_tree(v.pid, timeout=1)
-                msg += f"; cerrado {v.name} ({human(v.rss)})"
-            except (psutil.Error, ValueError):
-                pass
-        for o in orphans(procs):
-            try:
-                kill_tree(o.pid, timeout=1)
-            except (psutil.Error, ValueError):
-                pass
+    msg, stopped = panic(cfg, hard=a.hard)
     print(msg)
     for s in stopped:
         print("  ·", s)
@@ -390,6 +375,13 @@ def cmd_doctor(a, cfg):
         line(True, "Interfaz (textual) instalada")
     except ImportError:
         line(False, "Interfaz (textual) no instalada", "sudo apt install python3-textual   (o vuelve a ejecutar install.sh con internet)")
+    why = _gi_ok(("Gtk", "4.0"), ("Adw", "1"))
+    line(why is None, "Interfaz gráfica (GTK4 + libadwaita)", GUI_DEPS)
+    tray_why = _gi_ok(("Gtk", "3.0"), ("AyatanaAppIndicator3", "0.1")) and _gi_ok(("Gtk", "3.0"), ("AppIndicator3", "0.1"))
+    line(tray_why is None, "Bandeja del sistema (AppIndicator)", TRAY_DEPS)
+    if os.environ.get("XDG_CURRENT_DESKTOP", "").upper().find("GNOME") >= 0:
+        print("  · GNOME: para ver el ícono de la bandeja activa la extensión AppIndicator\n"
+              "      sudo apt install gnome-shell-extension-appindicator   (y cierra sesión)")
     eo = shutil.which("earlyoom")
     print(f"  · earlyoom: {'instalado' if eo else 'no instalado (opcional: sudo apt install earlyoom, red de seguridad extra)'}")
     print("  · " + _mem_line())
@@ -402,6 +394,48 @@ def cmd_tui(a, cfg):
         print("La interfaz necesita 'textual'. Instálala (sudo apt install python3-textual) o usa los subcomandos (riendas -h).")
         return 1
     run(cfg)
+
+
+GUI_DEPS = "sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1"
+TRAY_DEPS = "sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1"
+
+
+def _gi_ok(*reqs: tuple[str, str]) -> str | None:
+    """None si se pueden cargar esas librerías GObject; si no, el motivo."""
+    try:
+        import gi
+        for name, ver in reqs:
+            gi.require_version(name, ver)
+    except (ImportError, ValueError) as e:
+        return str(e)
+    return None
+
+
+def cmd_gui(a, cfg):
+    why = _gi_ok(("Gtk", "4.0"), ("Adw", "1"))
+    if why:
+        print(f"La interfaz gráfica necesita GTK4 y libadwaita ({why}).\nInstálalas con:  {GUI_DEPS}")
+        return 1
+    from .gui import run
+    return run()
+
+
+def cmd_tray(a, cfg):
+    why = _gi_ok(("Gtk", "3.0"))
+    if not why:
+        try:
+            import gi
+            try:
+                gi.require_version("AyatanaAppIndicator3", "0.1")
+            except ValueError:
+                gi.require_version("AppIndicator3", "0.1")
+        except ValueError as e:
+            why = str(e)
+    if why:
+        print(f"La bandeja necesita AppIndicator ({why}).\nInstálalo con:  {TRAY_DEPS}")
+        return 1
+    from .tray import run
+    return run()
 
 
 # ---------- parser ----------
@@ -443,6 +477,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("ia", help="Abrir una terminal con límites para la IA")
     _add_limits(s)
+    s.add_argument("--ventana", action="store_true", help="Abrirla en una ventana de terminal nueva")
     s.set_defaults(fn=cmd_ia)
 
     s = sub.add_parser("run", help="Ejecutar un comando con límites: riendas run -m 2G -- npm run dev")
@@ -486,7 +521,13 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("doctor", help="Comprobar que el sistema está listo")
     s.set_defaults(fn=cmd_doctor)
 
-    s = sub.add_parser("tui", help="Interfaz interactiva (por defecto)")
+    s = sub.add_parser("gui", help="Interfaz gráfica (ventana)")
+    s.set_defaults(fn=cmd_gui)
+
+    s = sub.add_parser("tray", aliases=["bandeja"], help="Ícono en la bandeja del sistema")
+    s.set_defaults(fn=cmd_tray)
+
+    s = sub.add_parser("tui", help="Interfaz interactiva en la terminal (por defecto)")
     s.set_defaults(fn=cmd_tui)
     return p
 

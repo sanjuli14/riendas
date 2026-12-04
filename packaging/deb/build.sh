@@ -16,7 +16,9 @@ mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/usr/lib/python3/dist-packages" \
          "$STAGE/usr/lib/systemd/user" \
          "$STAGE/usr/lib/systemd/system/user@.service.d" \
-         "$STAGE/usr/share/doc/riendas"
+         "$STAGE/usr/share/doc/riendas" \
+         "$STAGE/usr/share/applications" \
+         "$STAGE/usr/share/icons/hicolor/scalable/apps"
 
 # Código (puro Python, sirve para cualquier python3 >= 3.11 del sistema)
 cp -r "$ROOT/riendas" "$STAGE/usr/lib/python3/dist-packages/"
@@ -39,6 +41,8 @@ sed 's#%h/.local/bin/riendas#/usr/bin/riendas#' "$ROOT/riendas-watch.service" \
 printf '[Service]\nDelegate=cpu memory pids io\n' \
   > "$STAGE/usr/lib/systemd/system/user@.service.d/riendas-delegate.conf"
 
+cp "$ROOT/packaging/io.github.sanjuli14.Riendas.desktop" "$STAGE/usr/share/applications/"
+cp "$ROOT/riendas/data/io.github.sanjuli14.Riendas.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/"
 cp "$ROOT/README.md" "$STAGE/usr/share/doc/riendas/README.md"
 cp "$HERE/copyright" "$STAGE/usr/share/doc/riendas/copyright"
 

@@ -34,4 +34,4 @@ packages = ["riendas"]
 version = { attr = "riendas.__version__" }
 
 [tool.setuptools.package-data]
-riendas = ["config.example.toml"]
+riendas = ["config.example.toml", "data/*.svg"]

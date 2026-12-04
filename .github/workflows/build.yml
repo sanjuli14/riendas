@@ -40,6 +40,9 @@ jobs:
         image: ["debian:bookworm", "debian:trixie", "ubuntu:24.04"]
     container: ${{ matrix.image }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
       - uses: actions/download-artifact@v4
         with:
           name: deb
@@ -54,6 +57,15 @@ jobs:
           riendas top -n 5
           riendas doctor || true
           python3 -c "import riendas.tui" || echo "textual no disponible en ${{ matrix.image }}"
+      - name: Probar la ventana (GTK4 + libadwaita) en una pantalla virtual
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y libgtk-4-bin dbus
+          export XDG_CONFIG_HOME=$(mktemp -d) GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
+          gtk4-broadwayd :5 & sleep 2
+          cd /tmp && dbus-run-session -- python3 "$GITHUB_WORKSPACE/src/tests/gui_smoke.py"
+      - name: Comprobar la bandeja (librerías)
+        run: |
+          python3 -c "import gi; gi.require_version('Gtk','3.0'); gi.require_version('AyatanaAppIndicator3','0.1'); print('bandeja ok')"
       - name: Desinstalar
         run: apt-get purge -y riendas
 

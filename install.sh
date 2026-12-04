@@ -23,6 +23,9 @@ PK=pkexec
 apt-cache show pkexec >/dev/null 2>&1 || PK=policykit-1
 sudo apt-get update -qq || warn "apt-get update falló; sigo con lo que haya"
 sudo apt-get install -y python3 python3-venv python3-pip python3-psutil python3-setuptools libnotify-bin "$PK"
+# Interfaz gráfica y bandeja (opcionales: si fallan, sigue funcionando la terminal)
+sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 \
+  || warn "No pude instalar GTK/libadwaita; la ventana y la bandeja quedarán desactivadas"
 
 PYV=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)' || {
@@ -42,6 +45,15 @@ else
     echo "Falló la instalación."; exit 1; }
 fi
 ln -sf "$VENV/bin/riendas" "$BIN/riendas"
+
+# Entrada en el menú de aplicaciones e ícono
+APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+mkdir -p "$APPS" "$ICONS"
+sed "s#^Exec=riendas#Exec=$BIN/riendas#" \
+  "$SRC/packaging/io.github.sanjuli14.Riendas.desktop" > "$APPS/io.github.sanjuli14.Riendas.desktop"
+cp "$SRC/riendas/data/io.github.sanjuli14.Riendas.svg" "$ICONS/"
+update-desktop-database -q "$APPS" 2>/dev/null || true
 
 # 3) Configuración
 mkdir -p "$CFG"
@@ -84,4 +96,4 @@ case ":$PATH:" in
 esac
 
 echo
-say "Listo. Prueba:  riendas doctor    y luego    riendas"
+say "Listo. Prueba:  riendas doctor    y luego    riendas gui   (o Riendas en el menú)"

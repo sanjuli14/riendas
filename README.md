@@ -7,6 +7,7 @@ Herramienta para Debian que mantiene a raya los procesos que se comen la PC, sob
 - **Terminal para la IA**: todo lo que el agente ejecute ahí hereda el límite.
 - **Vigilante** en segundo plano: reglas por proceso y actuación de emergencia si la RAM se agota.
 - **Limpieza**: cachés de pip/npm/etc., papelera, apt, logs y swap.
+- **Ventana gráfica** (GTK4 + libadwaita) para verlo y configurarlo todo, e **ícono en la bandeja** con la RAM y el botón de pánico.
 - **Interfaz interactiva** en la terminal, y comandos sueltos para scripts y atajos.
 
 ## Instalación
@@ -24,7 +25,7 @@ riendas config --init                          # crea ~/.config/riendas/config.t
 systemctl --user enable --now riendas-watch    # activa el vigilante (opcional)
 ```
 
-`apt` instala solo las dependencias (`python3-psutil`, `python3-textual`, `libnotify-bin`, `pkexec`). El paquete además delega memoria, CPU e IO a los usuarios en systemd. Si `riendas doctor` dice que faltan controladores, **cierra sesión y vuelve a entrar**.
+`apt` instala solo las dependencias (`python3-psutil`, `python3-textual`, GTK4/libadwaita, AppIndicator, `libnotify-bin`, `pkexec`). El paquete además delega memoria, CPU e IO a los usuarios en systemd. Si `riendas doctor` dice que faltan controladores, **cierra sesión y vuelve a entrar**.
 
 Para desinstalar: `sudo apt remove riendas`.
 
@@ -57,7 +58,25 @@ python -m riendas doctor
 
 ## Uso
 
-### Interfaz interactiva
+### Ventana gráfica
+```bash
+riendas gui          # o busca "Riendas" en el menú de aplicaciones
+```
+Cuatro pestañas:
+- **Resumen:** RAM, swap y grupos con límite en vivo (cambiar límite o parar cada grupo), interruptor del vigilante, bandeja al iniciar sesión y botones de pánico.
+- **Procesos:** tabla ordenable con filtro y vistas de todos / puertos / huérfanos. Terminar, forzar o limitar el proceso seleccionado.
+- **Configuración:** límites de la terminal IA, ajustes del vigilante, procesos protegidos y reglas, sin tocar el archivo a mano. Al guardar valida todo, deja una copia `config.toml.bak` la primera vez y reinicia el vigilante si está activo.
+- **Limpieza:** cada tarea con su tamaño estimado; las de sistema piden contraseña.
+
+### Bandeja del sistema
+```bash
+riendas tray
+```
+Muestra el % de RAM junto al reloj (el ícono se pone rojo si queda menos del 15 % disponible) y un menú con: abrir la ventana, terminal IA, pánico, pánico fuerte y activar o desactivar el vigilante. Para que arranque con la sesión, actívalo en la pestaña Resumen.
+
+> **GNOME** no muestra íconos de bandeja por defecto: instala `gnome-shell-extension-appindicator`, cierra sesión y actívala en Extensiones. Ubuntu ya la trae. KDE, XFCE, Cinnamon y MATE los muestran sin nada extra.
+
+### Interfaz en la terminal
 ```bash
 riendas
 ```
@@ -76,6 +95,7 @@ riendas
 ```bash
 riendas ia                    # terminal limitada (por defecto 4G máx, freno en 3G, sin swap, 2 núcleos)
 riendas ia -m 6G --cpu 400    # con otros límites
+riendas ia --ventana          # abrirla en una ventana de terminal nueva
 riendas run -m 2G -- npm run dev     # un comando concreto con límite
 riendas grupos                # ver los grupos activos y cuánto usan
 riendas stop all              # cerrar todo lo que hay dentro de los grupos
@@ -138,7 +158,7 @@ riendas clean --user --dry-run
 Algo importante: Linux usa la RAM libre como caché de disco **a propósito** y la suelta sola cuando otro programa la necesita. Por eso `drop` existe pero casi nunca mejora nada. Lo que de verdad libera RAM es cerrar o limitar procesos. Lo que de verdad libera disco son las cachés.
 
 ## Detalles técnicos
-- **Python 3.11+**, `psutil` y `textual`. Los límites se aplican con **cgroups v2 a través de systemd en modo usuario**, sin root: `systemd-run --user --scope` para lanzar y la API D-Bus `StartTransientUnit` para adoptar procesos ya abiertos.
+- **Python 3.11+**, `psutil` y `textual`; la ventana usa GTK4 + libadwaita 1.2+ (PyGObject) y la bandeja GTK3 + AyatanaAppIndicator, en un proceso aparte porque GTK3 y GTK4 no pueden convivir en el mismo. Los límites se aplican con **cgroups v2 a través de systemd en modo usuario**, sin root: `systemd-run --user --scope` para lanzar y la API D-Bus `StartTransientUnit` para adoptar procesos ya abiertos.
 - Las tareas de root pasan por `root_helper.py`, que solo acepta una lista fija de acciones (`apt`, `journal`, `swap`, `drop`), con `pkexec` o `sudo`.
 - La RAM que se muestra es RSS. En programas con memoria compartida, como Chrome, la suma del árbol puede salir algo inflada.
 - Recomendado como red de seguridad extra: `sudo apt install earlyoom`. Es compatible con Riendas.

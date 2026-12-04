@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Riendas
+GenericName=Control de procesos y memoria
+Comment=Mantén a raya los procesos que se comen la PC
+Exec=riendas gui
+Icon=io.github.sanjuli14.Riendas
+Terminal=false
+Categories=System;Monitor;
+Keywords=memoria;ram;procesos;cgroups;ia;kill;limite;
+StartupNotify=true
+Actions=terminal-ia;bandeja;
+
+[Desktop Action terminal-ia]
+Name=Abrir terminal IA
+Exec=riendas ia --ventana
+
+[Desktop Action bandeja]
+Name=Mostrar en la bandeja
+Exec=riendas tray

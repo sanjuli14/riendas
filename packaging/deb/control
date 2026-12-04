@@ -4,8 +4,9 @@ Section: utils
 Priority: optional
 Architecture: all
 Depends: python3 (>= 3.11), python3-psutil (>= 5.9), systemd, libnotify-bin
-Recommends: python3-textual, pkexec | policykit-1
-Suggests: earlyoom
+Recommends: python3-textual, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-gtk-3.0,
+ gir1.2-ayatanaappindicator3-0.1, pkexec | policykit-1
+Suggests: earlyoom, gnome-shell-extension-appindicator
 Maintainer: Julio Cesar García García <sanjuli14@users.noreply.github.com>
 Homepage: https://github.com/sanjuli14/riendas
 Description: mantén a raya los procesos que se comen la PC
@@ -15,4 +16,5 @@ Description: mantén a raya los procesos que se comen la PC
  con reglas por proceso y modo de emergencia cuando la RAM se agota.
  .
  Incluye limpieza de cachés de desarrollo, papelera, apt, logs y swap, y una
- interfaz interactiva en la terminal (requiere python3-textual).
+ interfaz en la terminal (python3-textual), una ventana GTK4/libadwaita para
+ configurarlo todo y un ícono en la bandeja del sistema.

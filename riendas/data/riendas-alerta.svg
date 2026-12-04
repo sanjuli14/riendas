@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0473d"/><stop offset="1" stop-color="#b3150c"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <rect x="8.5" y="8.5" width="111" height="111" rx="25.5" fill="none" stroke="#ffffff" stroke-opacity=".12"/>
+  <!-- arco del medidor: zona normal, freno y máximo -->
+  <path d="M28 84 A36 36 0 0 1 82.6 53.2" fill="none" stroke="#d5dbe0" stroke-width="11" stroke-linecap="round"/>
+  <path d="M86.4 56.4 A36 36 0 0 1 95.6 70" fill="none" stroke="#8b9aa7" stroke-width="11"/>
+  <path d="M97.4 75 A36 36 0 0 1 100 84" fill="none" stroke="#ffffff" stroke-width="11" stroke-linecap="round"/>
+  <!-- aguja sujeta (las riendas) -->
+  <path d="M64 84 L96 78" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="64" cy="84" r="9" fill="#ffffff"/>
+  <circle cx="64" cy="84" r="3.5" fill="#b3150c"/>
+  <rect x="34" y="98" width="60" height="6" rx="3" fill="#d5dbe0" fill-opacity=".35"/>
+</svg>
