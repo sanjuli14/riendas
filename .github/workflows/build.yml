@@ -1,0 +1,75 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar sintaxis
+        run: python3 -m compileall -q riendas
+
+      - name: Comprobar que el tag coincide con la versión
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          V=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' riendas/__init__.py)
+          [ "v$V" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} != versión v$V"; exit 1; }
+
+      - name: Construir .deb
+        run: packaging/deb/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+
+  test:
+    needs: deb
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: ["debian:bookworm", "debian:trixie", "ubuntu:24.04"]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+      - name: Instalar el .deb con sus dependencias
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./riendas_*_all.deb
+      - name: Probar
+        run: |
+          riendas --version
+          riendas config --init
+          riendas top -n 5
+          riendas doctor || true
+          python3 -c "import riendas.tui" || echo "textual no disponible en ${{ matrix.image }}"
+      - name: Desinstalar
+        run: apt-get purge -y riendas
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.deb \
+            --title "Riendas ${GITHUB_REF_NAME}" --generate-notes

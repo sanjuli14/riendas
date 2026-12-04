@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    if command -v py3compile >/dev/null 2>&1; then
+        py3compile -p riendas /usr/lib/python3/dist-packages/riendas || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl --user --global daemon-reload 2>/dev/null || true
+    fi
+    cat <<'MSG'
+
+  Riendas instalado. Siguientes pasos (como tu usuario, sin sudo):
+    riendas doctor                                  # comprobar el sistema
+    riendas config --init                           # crear ~/.config/riendas/config.toml
+    systemctl --user enable --now riendas-watch     # activar el vigilante
+  Si 'doctor' dice que faltan controladores delegados: cierra sesión y vuelve a entrar.
+
+MSG
+fi
+exit 0

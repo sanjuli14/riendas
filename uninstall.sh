@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Desinstala Riendas (deja tu configuración salvo que pases --todo)
+set -u
+systemctl --user disable --now riendas-watch.service 2>/dev/null
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/riendas-watch.service"
+systemctl --user daemon-reload 2>/dev/null
+rm -f "$HOME/.local/bin/riendas"
+rm -rf "$HOME/.local/share/riendas"
+if [[ "${1:-}" == "--todo" ]]; then
+  rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/riendas"
+fi
+echo "Riendas desinstalado."
+echo "La delegación de cgroups (/etc/systemd/system/user@.service.d/delegate.conf) se deja;"
+echo "bórrala con sudo si ya no la quieres."

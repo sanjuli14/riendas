@@ -1,0 +1,46 @@
+# Configuración de Riendas  ->  ~/.config/riendas/config.toml
+# Tamaños: 512M, 2G, 1.5G ...   Tras editar:  systemctl --user restart riendas-watch
+
+[ai]
+# Límites por defecto de "riendas ia" y "riendas run"
+mem_max  = "4G"    # al pasarse, el kernel mata solo ese grupo (no tu PC)
+mem_high = "3G"    # a partir de aquí el grupo se ralentiza
+swap_max = "0"     # sin swap para el grupo: evita que todo se ponga lento
+cpu      = 200     # % de CPU (100 = un núcleo, 200 = dos)
+
+[watch]
+interval = 2.0               # segundos entre revisiones
+min_available_percent = 8    # emergencia si la RAM disponible baja de este %
+emergency_action = "kill_largest"   # kill_largest | notify
+cooldown = 10                # segundos de espera tras una acción de emergencia
+notify = true
+
+[protected]
+# Se suman a la lista de fábrica (escritorio, terminales, sshd, pipewire...)
+names = ["code", "firefox-esr"]
+
+# ---------- Reglas por proceso ----------
+# match   = nombre exacto del proceso, o "re:expresión"
+# cmdline = (opcional) texto que debe aparecer en la línea de comandos
+# max_mem = límite (de él solo, o de él + hijos si tree = true)
+# action  = term (cierre limpio) | kill (inmediato) | notify (solo avisar)
+# strikes = revisiones seguidas por encima antes de actuar (evita falsos picos)
+
+[[rules]]
+match = "node"
+cmdline = "vite"
+max_mem = "2G"
+action = "term"
+tree = true
+
+[[rules]]
+match = "re:^(chrome|chromium|chrome-headless-shell|headless_shell)$"
+cmdline = "--headless"
+max_mem = "1.5G"
+action = "kill"
+
+[[rules]]
+match = "re:^python3?$"
+max_mem = "6G"
+action = "notify"
+tree = false

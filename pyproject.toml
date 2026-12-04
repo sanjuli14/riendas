@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "riendas"
+dynamic = ["version"]
+description = "Mantén a raya los procesos que se comen la PC (pensado para agentes de IA)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = ["psutil>=5.9"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Monitoring",
+]
+
+[project.optional-dependencies]
+tui = ["textual>=0.47"]
+
+[project.urls]
+Homepage = "https://github.com/sanjuli14/riendas"
+Issues = "https://github.com/sanjuli14/riendas/issues"
+
+[project.scripts]
+riendas = "riendas.cli:main"
+
+[tool.setuptools]
+packages = ["riendas"]
+
+[tool.setuptools.dynamic]
+version = { attr = "riendas.__version__" }
+
+[tool.setuptools.package-data]
+riendas = ["config.example.toml"]

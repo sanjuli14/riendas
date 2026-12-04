@@ -1,0 +1,14 @@
+[Unit]
+Description=Riendas - vigilante de memoria
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/riendas watch
+Restart=on-failure
+RestartSec=3
+# El vigilante es pequeño; que nunca sea él el problema
+MemoryMax=150M
+
+[Install]
+WantedBy=default.target

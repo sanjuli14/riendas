@@ -1,0 +1,254 @@
+"""Procesos: listado, árboles, puertos, huérfanos y cómo matarlos bien."""
+from __future__ import annotations
+
+import os
+import re
+import signal
+from dataclasses import dataclass, field
+
+import psutil
+
+try:
+    MY_USER = psutil.Process().username()
+except psutil.Error:
+    MY_USER = str(os.getuid())
+
+# Herramientas típicas que una IA deja corriendo
+DEV_NAMES = {
+    "node", "npm", "npx", "pnpm", "yarn", "bun", "deno", "tsx", "ts-node",
+    "python", "python3", "uvicorn", "gunicorn", "flask", "celery",
+    "java", "gradle", "mvn", "cargo", "rustc", "go", "ruby", "rails", "php",
+    "dotnet", "esbuild", "vite", "webpack", "tsc", "next-server", "nodemon",
+    "jest", "vitest", "playwright", "chrome", "chromium", "chrome-headless-shell",
+    "headless_shell", "firefox",
+}
+DEV_KEYWORDS = ("vite", "next dev", "webpack", "esbuild", "nodemon", "uvicorn",
+                "--headless", "jest", "vitest", "playwright", "runserver", "http.server")
+
+
+@dataclass
+class Proc:
+    pid: int
+    ppid: int
+    name: str
+    user: str
+    rss: int
+    cpu: float
+    cmdline: str
+    tree_rss: int = 0
+    nchildren: int = 0
+
+
+@dataclass
+class KillResult:
+    targeted: int
+    ended: int
+    survivors: list[int] = field(default_factory=list)
+    denied: list[int] = field(default_factory=list)
+    freed: int = 0
+
+
+def snapshot() -> list[Proc]:
+    """Foto de todos los procesos con RAM propia y RAM de su árbol."""
+    procs: dict[int, Proc] = {}
+    for p in psutil.process_iter(["pid", "ppid", "name", "username", "memory_info", "cmdline"]):
+        info = p.info
+        mi = info.get("memory_info")
+        if mi is None or mi.rss == 0:  # hilos del kernel o sin permiso
+            continue
+        try:
+            cpu = p.cpu_percent(None)  # psutil reutiliza el objeto, así que entre llamadas da valores reales
+        except psutil.Error:
+            cpu = 0.0
+        cmd = " ".join(info.get("cmdline") or []) or f"[{info.get('name')}]"
+        procs[info["pid"]] = Proc(info["pid"], info.get("ppid") or 0, info.get("name") or "?",
+                                  info.get("username") or "?", mi.rss, cpu, cmd)
+
+    children: dict[int, list[int]] = {}
+    for pr in procs.values():
+        children.setdefault(pr.ppid, []).append(pr.pid)
+
+    memo: dict[int, tuple[int, int]] = {}
+
+    def tree(pid: int, depth: int = 0) -> tuple[int, int]:
+        if pid in memo:
+            return memo[pid]
+        rss, n = procs[pid].rss, 0
+        if depth < 200:
+            for c in children.get(pid, []):
+                if c in procs and c != pid:
+                    r, k = tree(c, depth + 1)
+                    rss += r
+                    n += k + 1
+        memo[pid] = (rss, n)
+        return memo[pid]
+
+    for pid, pr in procs.items():
+        pr.tree_rss, pr.nchildren = tree(pid)
+    return list(procs.values())
+
+
+def my_ancestors() -> set[int]:
+    """PIDs de Riendas y de todo lo que lo lanzó (tu shell, tu terminal)."""
+    out = {os.getpid()}
+    try:
+        out |= {p.pid for p in psutil.Process().parents()}
+    except psutil.Error:
+        pass
+    return out
+
+
+def is_protected(proc: Proc, protected_names, ancestors: set[int] | None = None) -> bool:
+    ancestors = ancestors if ancestors is not None else my_ancestors()
+    if proc.pid in (0, 1) or proc.pid in ancestors:
+        return True
+    names = set(protected_names)
+    return proc.name in names or (proc.cmdline.split(" ")[0].rsplit("/", 1)[-1] in names)
+
+
+def find(pattern: str, procs: list[Proc]) -> list[Proc]:
+    """Busca por PID, por nombre exacto o por texto dentro de la línea de comandos."""
+    if pattern.isdigit():
+        return [p for p in procs if p.pid == int(pattern)]
+    anc = my_ancestors()
+    pat = pattern.lower()
+    if pat.startswith("re:"):
+        rx = re.compile(pattern[3:], re.IGNORECASE)
+        hits = [p for p in procs if rx.search(p.name) or rx.search(p.cmdline)]
+    else:
+        hits = [p for p in procs if p.name.lower() == pat or pat in p.cmdline.lower()]
+    return [p for p in hits if p.pid not in anc]
+
+
+def drop_descendants(targets: list[Proc], procs: list[Proc]) -> list[Proc]:
+    """Si matas un padre, sus hijos caen con él: no hace falta apuntarles aparte."""
+    parent = {p.pid: p.ppid for p in procs}
+    ids = {t.pid for t in targets}
+    out = []
+    for t in targets:
+        cur, seen, nested = parent.get(t.pid), set(), False
+        while cur and cur not in seen:
+            if cur in ids:
+                nested = True
+                break
+            seen.add(cur)
+            cur = parent.get(cur)
+        if not nested:
+            out.append(t)
+    return out
+
+
+def kill_tree(pid: int, force: bool = False, timeout: float = 3.0) -> KillResult:
+    """Congela el árbol (para que no lance hijos nuevos), le manda la señal y espera.
+
+    Sin force: SIGTERM (cierre limpio) y, si no responde en `timeout`, SIGKILL.
+    """
+    if pid in my_ancestors():
+        raise ValueError("Ese proceso es Riendas o la terminal desde la que lo ejecutas")
+    root = psutil.Process(pid)
+    try:
+        procs = [root] + root.children(recursive=True)
+    except psutil.Error:
+        procs = [root]
+
+    freed = 0
+    for p in procs:
+        try:
+            freed += p.memory_info().rss
+        except psutil.Error:
+            pass
+
+    alive, denied = [], []
+    for p in procs:
+        try:
+            p.suspend()
+            alive.append(p)
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.AccessDenied:
+            denied.append(p.pid)
+
+    sig = signal.SIGKILL if force else signal.SIGTERM
+    for p in alive:
+        try:
+            p.send_signal(sig)
+        except psutil.NoSuchProcess:
+            pass
+    if not force:
+        for p in alive:
+            try:
+                p.resume()
+            except psutil.NoSuchProcess:
+                pass
+
+    gone, still = psutil.wait_procs(alive, timeout=timeout)
+    still = _not_zombies(still)
+    if still:
+        for p in still:
+            try:
+                p.kill()
+            except psutil.NoSuchProcess:
+                pass
+        gone2, still = psutil.wait_procs(still, timeout=timeout)
+        gone = list(gone) + list(gone2)
+        still = _not_zombies(still)
+    return KillResult(len(procs), len(procs) - len(still) - len(denied),
+                      [p.pid for p in still], denied, freed)
+
+
+def _not_zombies(procs):
+    out = []
+    for p in procs:
+        try:
+            if p.status() != psutil.STATUS_ZOMBIE:
+                out.append(p)
+        except psutil.NoSuchProcess:
+            pass
+    return out
+
+
+def listening() -> dict[int, list[str]]:
+    """PID -> puertos TCP en escucha (de otros usuarios solo se ven con root)."""
+    res: dict[int, set[str]] = {}
+    try:
+        conns = psutil.net_connections(kind="inet")
+    except psutil.Error:
+        conns = []
+    for c in conns:
+        if c.status == psutil.CONN_LISTEN and c.pid and c.laddr:
+            ip = c.laddr.ip
+            host = "*" if ip in ("0.0.0.0", "::") else (f"[{ip}]" if ":" in ip else ip)
+            res.setdefault(c.pid, set()).add(f"{host}:{c.laddr.port}")
+    return {pid: sorted(v, key=lambda s: int(s.rsplit(":", 1)[1])) for pid, v in res.items()}
+
+
+def pids_on_port(port: int) -> list[int]:
+    return [pid for pid, ports in listening().items()
+            if any(p.endswith(f":{port}") for p in ports)]
+
+
+def is_dev(p: Proc) -> bool:
+    exe = p.cmdline.split(" ")[0].rsplit("/", 1)[-1]
+    if p.name in DEV_NAMES or exe in DEV_NAMES:
+        return True
+    low = p.cmdline.lower()
+    return any(k in low for k in DEV_KEYWORDS)
+
+
+def orphans(procs: list[Proc]) -> list[Proc]:
+    """Procesos de desarrollo tuyos que quedaron sin su terminal/padre original."""
+    by_pid = {p.pid: p for p in procs}
+    out = []
+    for p in procs:
+        if p.user != MY_USER or not is_dev(p):
+            continue
+        parent = by_pid.get(p.ppid)
+        adopted = p.ppid == 1 or (parent is not None and parent.name == "systemd")
+        # Solo la raíz del árbol huérfano (no sus hijos)
+        if adopted:
+            out.append(p)
+    return out
+
+
+def mem_status():
+    return psutil.virtual_memory(), psutil.swap_memory()

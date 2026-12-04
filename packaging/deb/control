@@ -1,0 +1,18 @@
+Package: riendas
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: all
+Depends: python3 (>= 3.11), python3-psutil (>= 5.9), systemd, libnotify-bin
+Recommends: python3-textual, pkexec | policykit-1
+Suggests: earlyoom
+Maintainer: Julio Cesar García García <sanjuli14@users.noreply.github.com>
+Homepage: https://github.com/sanjuli14/riendas
+Description: mantén a raya los procesos que se comen la PC
+ Mata procesos con todos sus hijos (por PID, nombre o puerto), pone límites
+ reales de RAM/CPU con cgroups v2 vía systemd de usuario (sin root), abre una
+ terminal limitada para agentes de IA y trae un vigilante en segundo plano
+ con reglas por proceso y modo de emergencia cuando la RAM se agota.
+ .
+ Incluye limpieza de cachés de desarrollo, papelera, apt, logs y swap, y una
+ interfaz interactiva en la terminal (requiere python3-textual).
