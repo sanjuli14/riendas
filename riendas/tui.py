@@ -115,6 +115,18 @@ class RiendasApp(App):
         yield DataTable(id="table", cursor_type="row", zebra_stripes=True)
         yield Footer()
 
+    # Acciones de la pantalla principal: con un diálogo abierto no deben correr,
+    # porque sus widgets (#mem, la tabla) no están en la pantalla activa.
+    MAIN_ACTIONS = {"mode", "kill", "limit", "sort", "filter", "clean", "panic"}
+
+    def _dialog_open(self) -> bool:
+        return len(self.screen_stack) > 1
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action in self.MAIN_ACTIONS and self._dialog_open():
+            return False
+        return True
+
     def on_mount(self) -> None:
         self._set_columns()
         self.refresh_data()
@@ -176,6 +188,8 @@ class RiendasApp(App):
                          p.name[:20], p.cmdline[:300]]) for p in sel]
 
     def refresh_data(self) -> None:
+        if self._dialog_open():
+            return
         self._update_mem()
         t = self.query_one(DataTable)
         prev = self._selected()
