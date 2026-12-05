@@ -1,5 +1,29 @@
 #!/bin/sh
 set -e
+# Al desinstalar, quitar lo que Riendas configuró en el sistema (solo archivos con su marca:
+# lo que hayas configurado a mano no se toca). Los archivos de tu carpeta personal no se tocan
+# desde aquí; para eso está 'riendas desinstalar' (antes de quitar el paquete).
+MARK="# Creado por riendas"
+ours() { [ -f "$1" ] && grep -q "$MARK" "$1"; }
+
+case "$1" in
+  remove|purge)
+    if ours /etc/systemd/system/user.slice.d/50-riendas-proteger.conf; then
+        rm -f /etc/systemd/system/user.slice.d/50-riendas-proteger.conf
+        rmdir /etc/systemd/system/user.slice.d 2>/dev/null || true
+        [ -d /run/systemd/system ] && systemctl set-property --runtime user.slice MemoryLow=0 2>/dev/null || true
+    fi
+    if ours /etc/systemd/zram-generator.conf; then
+        # si su contenido no cabe en la RAM libre no se apaga ahora, pero ya no vuelve al reiniciar
+        [ -d /run/systemd/system ] && systemctl stop systemd-zram-setup@zram0.service 2>/dev/null || true
+        rm -f /etc/systemd/zram-generator.conf
+    fi
+    if ours /etc/sysctl.d/90-riendas-zram.conf; then
+        rm -f /etc/sysctl.d/90-riendas-zram.conf
+        sysctl -q vm.swappiness=60 vm.page-cluster=3 2>/dev/null || true
+    fi
+    ;;
+esac
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
 fi

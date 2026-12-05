@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psutil
 
-from . import limits
+from . import history, limits
 from .config import human
 from .procs import MY_USER, is_protected, kill_tree, my_ancestors, orphans, snapshot
 
@@ -17,13 +17,14 @@ SERVICE = "riendas-watch.service"
 AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart" / "riendas-tray.desktop"
 
 
-def panic(cfg: dict, hard: bool = False) -> tuple[str, list[str]]:
+def panic(cfg: dict, hard: bool = False, source: str = "") -> tuple[str, list[str]]:
     """Para todos los grupos con límite. Con hard, además cierra huérfanos y el proceso más pesado."""
     stopped = []
     for s in limits.list_scopes():
         try:
             limits.stop_scope(s.unit)
             stopped.append(f"{s.unit} ({human(s.mem_current)})")
+            history.record("panico", s.unit, "pánico: parado el grupo", source, freed=s.mem_current)
         except RuntimeError:
             pass
     msg = f"Parados {len(stopped)} grupos de IA" if stopped else "No había grupos de IA activos"
@@ -35,13 +36,17 @@ def panic(cfg: dict, hard: bool = False) -> tuple[str, list[str]]:
         if cands:
             v = max(cands, key=lambda p: p.rss)
             try:
-                kill_tree(v.pid, timeout=1)
+                res = kill_tree(v.pid, timeout=1)
                 msg += f"; cerrado {v.name} ({human(v.rss)})"
+                history.record("panico", f"{v.name} ({v.pid})", "pánico fuerte: el más pesado", source,
+                               freed=res.freed)
             except (psutil.Error, ValueError):
                 pass
         for o in orphans(procs):
             try:
-                kill_tree(o.pid, timeout=1)
+                res = kill_tree(o.pid, timeout=1)
+                history.record("panico", f"{o.name} ({o.pid})", "pánico fuerte: huérfano", source,
+                               freed=res.freed)
             except (psutil.Error, ValueError):
                 pass
     return msg, stopped

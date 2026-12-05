@@ -15,6 +15,12 @@ Description: mantén a raya los procesos que se comen la PC
  terminal limitada para agentes de IA y trae un vigilante en segundo plano
  con reglas por proceso y modo de emergencia cuando la RAM se agota.
  .
+ Pensado sobre todo para PCs con poca RAM: límites en % de la RAM total, zram
+ y protección del escritorio para que no se congele cuando falta memoria.
+ Agrupa varios programas (IDE, navegador, agente de IA) en grupos de trabajo
+ con un límite conjunto que se congelan y reanudan juntos, pregunta con
+ notificaciones antes de cerrar, detecta fugas de memoria y guarda un historial.
+ .
  Incluye limpieza de cachés de desarrollo, papelera, apt, logs y swap, y una
  interfaz en la terminal (python3-textual), una ventana GTK4/libadwaita para
  configurarlo todo y un ícono en la bandeja del sistema.

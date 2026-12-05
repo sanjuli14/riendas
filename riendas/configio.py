@@ -10,22 +10,38 @@ from pathlib import Path
 from .config import CONFIG_FILE, DEFAULTS, parse_size
 
 RULE_KEYS = ("match", "cmdline", "max_mem", "action", "tree", "strikes")
+# Secciones que se guardan tal cual las escribió el usuario (la ventana no las edita todas)
+RAW_SECTIONS = ("perfiles", "grupos", "wrap")
+
+
+def _read_user(path: Path) -> dict:
+    if path.exists():
+        with open(path, "rb") as fh:
+            return tomllib.load(fh)
+    return {}
 
 
 def load_editable(path: Path | None = None) -> dict:
     """Configuración para editar: valores efectivos, pero en 'protected' solo los añadidos por el usuario."""
     path = path or CONFIG_FILE
-    user: dict = {}
-    if path.exists():
-        with open(path, "rb") as fh:
-            user = tomllib.load(fh)
+    user = _read_user(path)
     out = {
         "ai": {**DEFAULTS["ai"], **user.get("ai", {})},
         "watch": {**DEFAULTS["watch"], **user.get("watch", {})},
         "protected": {"names": list(user.get("protected", {}).get("names", []))},
         "rules": copy.deepcopy(user.get("rules", [])),
     }
+    for sec in RAW_SECTIONS:
+        if sec in user:
+            out[sec] = copy.deepcopy(user[sec])
     return out
+
+
+def save_section(section: str, value, path: Path | None = None) -> Path:
+    """Cambia una sola sección del archivo del usuario y guarda (conservando el resto)."""
+    cfg = load_editable(path)
+    cfg[section] = value
+    return save(cfg, path)
 
 
 def validate(cfg: dict) -> None:
@@ -36,8 +52,24 @@ def validate(cfg: dict) -> None:
     parse_size(ai["swap_max"])
     if hi > mx:
         raise ValueError("El freno de la terminal IA no puede ser mayor que el máximo")
-    if int(ai["cpu"]) < 1:
-        raise ValueError("La CPU de la terminal IA debe ser al menos 1 %")
+    from .limits import cpu_quota
+    cpu_quota(ai["cpu"])  # auto, 0 (sin tope) o un %
+    if int(ai.get("tasks") or 0) < 0:
+        raise ValueError("El máximo de procesos no puede ser negativo")
+    for name, prof in cfg.get("perfiles", {}).items():
+        if not isinstance(prof, dict):
+            raise ValueError(f"El perfil '{name}' debe ser una tabla [perfiles.{name}]")
+        for k in ("mem_max", "mem_high", "swap_max"):
+            if prof.get(k) not in (None, ""):
+                parse_size(prof[k])
+        if "cpu" in prof:
+            cpu_quota(prof["cpu"])
+    from .groups import validate as validate_group
+    for name, g in cfg.get("grupos", {}).items():
+        validate_group(name, g)
+    for k in ("leak_growth", "leak_min_rss"):
+        if k in cfg["watch"]:
+            parse_size(cfg["watch"][k])
     w = cfg["watch"]
     if float(w["interval"]) <= 0:
         raise ValueError("El intervalo del vigilante debe ser mayor que 0")
@@ -70,12 +102,34 @@ def dumps(cfg: dict) -> str:
             if k in r and r[k] not in (None, ""):
                 lines.append(f"{k} = {_v(r[k])}")
         lines.append("")
+    for sec in ("perfiles", "grupos"):
+        for name, table in cfg.get(sec, {}).items():
+            lines.append(f"[{sec}.{_key(name)}]")
+            lines += [f"{_key(k)} = {_v(v)}" for k, v in table.items() if v not in (None, "")]
+            lines.append("")
+    if cfg.get("wrap"):
+        lines.append("[wrap]")
+        lines += [f"{_key(k)} = {_v(v)}" for k, v in cfg["wrap"].items()]
+        lines.append("")
     return "\n".join(lines)
+
+
+def _key(k: str) -> str:
+    import re
+    return k if re.match(r"^[A-Za-z0-9_-]+$", k) else json.dumps(k, ensure_ascii=False)
 
 
 def save(cfg: dict, path: Path | None = None) -> Path:
     """Valida y guarda. La primera vez deja una copia del archivo original en config.toml.bak."""
     path = path or CONFIG_FILE
+    # Lo que quien guarda no conoce (claves nuevas, grupos, perfiles) se conserva del archivo actual
+    current = load_editable(path)
+    cfg = dict(cfg)
+    for sec in ("ai", "watch"):
+        cfg[sec] = {**current[sec], **cfg.get(sec, {})}
+    for sec in RAW_SECTIONS:
+        if sec not in cfg and sec in current:
+            cfg[sec] = current[sec]
     validate(cfg)
     text = dumps(cfg)
     tomllib.loads(text)  # nunca escribir algo que no se pueda volver a leer

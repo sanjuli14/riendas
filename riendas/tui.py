@@ -10,7 +10,7 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Header, Input, Label, Static
 
-from . import clean, limits
+from . import clean, groups, history, limits
 from .config import human, parse_size
 from .procs import (is_protected, kill_tree, listening, mem_status, my_ancestors, orphans,
                     snapshot)
@@ -19,7 +19,7 @@ MODES = {
     "procesos": "Procesos",
     "puertos": "Puertos en escucha",
     "huerfanos": "Huérfanos de desarrollo",
-    "ia": "Grupos con límite",
+    "ia": "Grupos con límite y grupos de trabajo",
 }
 COLUMNS = {
     "procesos": ["PID", "RAM", "ÁRBOL", "CPU%", "USUARIO", "NOMBRE", "COMANDO"],
@@ -92,6 +92,7 @@ class RiendasApp(App):
         Binding("k", "kill(False)", "Terminar"),
         Binding("K", "kill(True)", "Forzar"),
         Binding("l", "limit", "Limitar"),
+        Binding("z", "freeze", "Congelar"),
         Binding("s", "sort", "Orden"),
         Binding("slash", "filter", "Filtrar"),
         Binding("c", "clean", "Limpiar"),
@@ -163,9 +164,14 @@ class RiendasApp(App):
     def _rows(self) -> list[tuple[object, list]]:
         if self.mode == "ia":
             scopes = limits.list_scopes()
+            for g in groups.all_status(self.cfg, with_outside=False):
+                procs = ", ".join(self.cfg["grupos"][g.name].get("procesos", []))
+                scopes.append(limits.Scope(g.slice, f"grupo de trabajo {g.name}: {procs}",
+                                           "active" if g.active else "inactive", g.mem_current, g.mem_high,
+                                           g.mem_max, g.nprocs, "", "frozen" if g.frozen else "running"))
             self.scopes = {s.unit: s for s in scopes}
             return [(s.unit, [s.unit, str(s.nprocs), human(s.mem_current), human(s.mem_high),
-                              human(s.mem_max), s.description]) for s in scopes]
+                              human(s.mem_max), ("❄ " if s.frozen else "") + s.description]) for s in scopes]
 
         procs = snapshot()
         self.procs = {p.pid: p for p in procs}
@@ -254,6 +260,35 @@ class RiendasApp(App):
         except psutil.NoSuchProcess:
             msg, sev = f"{name} ya no existe", "information"
         except (psutil.Error, ValueError) as e:
+            msg, sev = f"✘ {e}", "error"
+        self.call_from_thread(self.notify, msg, severity=sev)
+        self.call_from_thread(self.refresh_data)
+
+    def action_freeze(self) -> None:
+        key = self._selected()
+        if key is None:
+            return
+        self._freeze(key)
+
+    @work(thread=True)
+    def _freeze(self, key) -> None:
+        try:
+            if self.mode == "ia":
+                s = self.scopes.get(key)
+                thaw = bool(s and s.frozen)
+                (limits.thaw if thaw else limits.freeze)(key)
+                name = key
+            else:
+                p = self.procs.get(key)
+                if p is None:
+                    return
+                from .procs import resume_tree, suspend_tree
+                thaw = psutil.Process(p.pid).status() == psutil.STATUS_STOPPED
+                (resume_tree if thaw else suspend_tree)(p.pid)
+                name = f"{p.name} ({p.pid})"
+            history.record("reanudado" if thaw else "congelado", name, "", "tui")
+            msg, sev = f"✔ {name} {'reanudado' if thaw else 'congelado'}", "information"
+        except (RuntimeError, psutil.Error, ValueError) as e:
             msg, sev = f"✘ {e}", "error"
         self.call_from_thread(self.notify, msg, severity=sev)
         self.call_from_thread(self.refresh_data)

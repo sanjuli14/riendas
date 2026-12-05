@@ -1,19 +1,36 @@
 # Configuración de Riendas  ->  ~/.config/riendas/config.toml
-# Tamaños: 512M, 2G, 1.5G ...   Tras editar:  systemctl --user restart riendas-watch
+# Tamaños: 512M, 2G, 1.5G ... o un % de la RAM total ("35%"), que sirve igual en cualquier PC.
+# Tras editar:  systemctl --user restart riendas-watch
 
 [ai]
 # Límites por defecto de "riendas ia" y "riendas run"
-mem_max  = "4G"    # al pasarse, el kernel mata solo ese grupo (no tu PC)
-mem_high = "3G"    # a partir de aquí el grupo se ralentiza
+mem_max  = "35%"   # al pasarse, el kernel mata solo ese grupo (no tu PC). 4 GB -> 1.4G, 16 GB -> 5.6G
+mem_high = "30%"   # a partir de aquí el grupo se ralentiza
 swap_max = "0"     # sin swap para el grupo: evita que todo se ponga lento
-cpu      = 200     # % de CPU (100 = un núcleo, 200 = dos)
+cpu      = "auto"  # auto: tope = tus núcleos menos 1 de cada 4 (8 núcleos -> 600 %) y prioridad baja.
+                   # O un % fijo (100 = un núcleo), o 0 = sin tope. Ver "CPU" en el README.
+tasks    = 4096    # máximo de procesos/hilos: frena scripts desbocados y fork bombs (0 = sin límite)
+
+# ---------- Perfiles: riendas ia --perfil pesado ----------
+# Vienen de fábrica ligero (20 % de la RAM), normal (= lo de [ai]) y pesado (55 %). Puedes crear más:
+# [perfiles.build]
+# mem_max = "60%"
+# mem_high = "50%"
 
 [watch]
-interval = 2.0               # segundos entre revisiones
+interval = 2.0               # segundos entre revisiones cuando la RAM escasea
+interval_idle = 6.0          # ...y cuando sobra (así gasta casi nada en PCs lentas)
+busy_below_percent = 30      # por debajo de este % de RAM disponible, revisa cada 'interval'
 min_available_percent = 8    # emergencia si la RAM disponible baja de este %
 emergency_action = "kill_largest"   # kill_largest | notify
 cooldown = 10                # segundos de espera tras una acción de emergencia
 notify = true
+ask_timeout = 60             # segundos que espera una notificación con botones (acción "ask")
+leak_minutes = 10            # avisar si un proceso crece sin parar estos minutos (0 = no vigilar)
+leak_growth = "10%"          # ...y en ese tiempo creció al menos esto (% de la RAM)
+leak_min_rss = "5%"          # no vigilar fugas en procesos más pequeños
+orphan_minutes = 0           # cerrar servidores de desarrollo huérfanos (vite, next dev...) tras X min (0 = nunca)
+group_interval = 10          # cada cuántos segundos meter en su grupo lo que abras (grupos con auto = true)
 
 [protected]
 # Se suman a la lista de fábrica (escritorio, terminales, sshd, pipewire...)
@@ -23,14 +40,15 @@ names = ["code", "firefox-esr"]
 # match   = nombre exacto del proceso, o "re:expresión"
 # cmdline = (opcional) texto que debe aparecer en la línea de comandos
 # max_mem = límite (de él solo, o de él + hijos si tree = true)
-# action  = term (cierre limpio) | kill (inmediato) | notify (solo avisar)
+# action  = term (cierre limpio) | kill (inmediato) | ask (notificación con botones:
+#           Matar / Darle +1G / Congelar / Ignorar) | freeze (congelar) | notify (solo avisar)
 # strikes = revisiones seguidas por encima antes de actuar (evita falsos picos)
 
 [[rules]]
 match = "node"
 cmdline = "vite"
 max_mem = "2G"
-action = "term"
+action = "ask"
 tree = true
 
 [[rules]]
@@ -44,3 +62,24 @@ match = "re:^python3?$"
 max_mem = "6G"
 action = "notify"
 tree = false
+
+# ---------- Grupos de trabajo ----------
+# Varios programas que comparten un límite conjunto y se congelan/reanudan/cierran juntos.
+# procesos: nombre exacto del proceso, o "re:expresión" (busca en el nombre y en el comando).
+#           Mira los nombres reales con:  riendas top --mine
+# auto = true: el vigilante mete en el grupo lo que abras después.
+# Uso:  riendas grupo armar trabajo   ·   riendas grupo congelar trabajo   ·   riendas grupo reanudar trabajo
+# Para el navegador hay uno listo:  riendas grupo plantilla navegador   (40 % de la RAM)
+#
+# [grupos.trabajo]
+# procesos = ["code", "claude", "re:android-studio", "firefox-esr", "brave"]
+# abrir = ["android-studio", "code"]   # (opcional) lo que lanza "riendas grupo abrir trabajo"
+# mem_max = "70%"                      # al pasarse, el kernel cierra lo más pesado DEL GRUPO
+# mem_high = "60%"                     # a partir de aquí el grupo va más lento, el resto de la PC no
+# (sin cpu: en programas que usas, un tope de CPU da tirones)
+# auto = true
+
+# ---------- Envoltorio de IA (riendas envolver) ----------
+[wrap]
+commands = ["claude", "aider", "codex", "gemini"]
+profile = "normal"

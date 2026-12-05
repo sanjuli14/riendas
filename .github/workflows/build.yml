@@ -58,6 +58,11 @@ jobs:
           riendas top -n 5
           riendas doctor || true
           python3 -c "import riendas.tui" && echo "interfaz de terminal ok" || echo "textual no disponible o muy viejo en ${{ matrix.image }}"
+          riendas grupo lista
+          riendas log
+      - name: Pruebas unitarias
+        working-directory: src
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Probar la ventana (GTK4 + libadwaita) en una pantalla virtual
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y libgtk-4-bin dbus

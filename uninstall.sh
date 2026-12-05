@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Desinstala Riendas (deja tu configuración salvo que pases --todo)
 set -u
+# Primero deshacer lo que Riendas configuró (envoltorio, protección, zram...), mientras sigue instalado
+if [[ -x "$HOME/.local/bin/riendas" ]]; then
+  if [[ "${1:-}" == "--todo" ]]; then "$HOME/.local/bin/riendas" desinstalar -y --todo
+  else "$HOME/.local/bin/riendas" desinstalar -y; fi
+fi
 systemctl --user disable --now riendas-watch.service 2>/dev/null
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/riendas-watch.service"
 systemctl --user daemon-reload 2>/dev/null

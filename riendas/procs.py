@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import os
+import pwd
 import re
 import signal
+import threading
+import time
 from dataclasses import dataclass, field
 
 import psutil
@@ -48,21 +51,92 @@ class KillResult:
     freed: int = 0
 
 
+# ---------- foto de procesos (barata: el vigilante la hace cada pocos segundos) ----------
+# Por proceso solo se lee /proc/PID/stat (padre, CPU, RAM). El nombre, el usuario y el comando
+# no cambian, así que se guardan y solo se leen la primera vez que se ve ese proceso.
+_CLK = os.sysconf("SC_CLK_TCK")
+_PAGE = os.sysconf("SC_PAGE_SIZE")
+_lock = threading.Lock()
+_static: dict[int, tuple[int, str, str, str, str]] = {} # pid -> (inicio, comm, nombre, usuario, comando)
+_cpu_prev: dict[int, tuple[int, int, float]] = {}       # pid -> (inicio, ticks de CPU, cuándo)
+_users: dict[int, str] = {}
+
+
+def _username(uid: int) -> str:
+    if uid not in _users:
+        try:
+            _users[uid] = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            _users[uid] = str(uid)
+    return _users[uid]
+
+
+def _read_stat(pid: int) -> tuple[str, int, int, int, int]:
+    """(comm, ppid, ticks de CPU, inicio, rss en bytes) desde /proc/PID/stat."""
+    with open(f"/proc/{pid}/stat", "rb") as fh:
+        data = fh.read()
+    r = data.rfind(b")")  # el nombre puede tener espacios y paréntesis
+    comm = data[data.find(b"(") + 1:r].decode(errors="replace")
+    f = data[r + 2:].split()
+    return comm, int(f[1]), int(f[11]) + int(f[12]), int(f[19]), int(f[21]) * _PAGE
+
+
+def _read_static(pid: int, comm: str) -> tuple[str, str, str]:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            argv = [a.decode(errors="replace") for a in fh.read().split(b"\0")]
+    except OSError:
+        argv = []
+    while argv and not argv[-1]:
+        argv.pop()
+    name = comm
+    if len(comm) >= 15 and argv:  # el kernel recorta el nombre a 15 caracteres
+        base = os.path.basename(argv[0].split(" ")[0])
+        if base.startswith(comm):
+            name = base
+    uid = os.stat(f"/proc/{pid}").st_uid
+    try:  # el usuario real (en programas setuid el dueño de /proc/PID es otro)
+        with open(f"/proc/{pid}/status", "rb") as fh:
+            for line in fh:
+                if line.startswith(b"Uid:"):
+                    uid = int(line.split()[1])
+                    break
+    except (OSError, ValueError, IndexError):
+        pass
+    user = _username(uid)
+    return name, user, " ".join(argv) or f"[{comm}]"
+
+
 def snapshot() -> list[Proc]:
     """Foto de todos los procesos con RAM propia y RAM de su árbol."""
+    now = time.monotonic()
     procs: dict[int, Proc] = {}
-    for p in psutil.process_iter(["pid", "ppid", "name", "username", "memory_info", "cmdline"]):
-        info = p.info
-        mi = info.get("memory_info")
-        if mi is None or mi.rss == 0:  # hilos del kernel o sin permiso
-            continue
-        try:
-            cpu = p.cpu_percent(None)  # psutil reutiliza el objeto, así que entre llamadas da valores reales
-        except psutil.Error:
+    with _lock:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            try:
+                comm, ppid, ticks, start, rss = _read_stat(pid)
+                if rss == 0:  # hilos del kernel y zombis
+                    continue
+                st = _static.get(pid)
+                # proceso nuevo, PID reutilizado, o hizo exec (mismo PID e inicio, pero otro programa:
+                # el kernel cambia el comm en cada exec)
+                if st is None or st[0] != start or st[1] != comm:
+                    st = (start, comm, *_read_static(pid, comm))
+                    _static[pid] = st
+            except (OSError, ValueError, IndexError):
+                continue  # terminó mientras lo leía
+            prev = _cpu_prev.get(pid)
             cpu = 0.0
-        cmd = " ".join(info.get("cmdline") or []) or f"[{info.get('name')}]"
-        procs[info["pid"]] = Proc(info["pid"], info.get("ppid") or 0, info.get("name") or "?",
-                                  info.get("username") or "?", mi.rss, cpu, cmd)
+            if prev and prev[0] == start and now > prev[2]:
+                cpu = (ticks - prev[1]) / _CLK / (now - prev[2]) * 100
+            _cpu_prev[pid] = (start, ticks, now)
+            procs[pid] = Proc(pid, ppid, st[2], st[3], rss, cpu, st[4])
+        for cache in (_static, _cpu_prev):
+            for pid in [k for k in cache if k not in procs]:
+                del cache[pid]
 
     children: dict[int, list[int]] = {}
     for pr in procs.values():
@@ -252,3 +326,45 @@ def orphans(procs: list[Proc]) -> list[Proc]:
 
 def mem_status():
     return psutil.virtual_memory(), psutil.swap_memory()
+
+
+def _tree(pid: int) -> list[psutil.Process]:
+    root = psutil.Process(pid)
+    try:
+        return [root] + root.children(recursive=True)
+    except psutil.Error:
+        return [root]
+
+
+def suspend_tree(pid: int) -> int:
+    """Congela (SIGSTOP) un proceso y todos sus hijos sin perder su trabajo. Devuelve cuántos."""
+    if pid in my_ancestors():
+        raise ValueError("Ese proceso es Riendas o la terminal desde la que lo ejecutas")
+    n = 0
+    for p in _tree(pid):
+        try:
+            p.suspend()
+            n += 1
+        except psutil.Error:
+            pass
+    return n
+
+
+def resume_tree(pid: int) -> int:
+    n = 0
+    for p in _tree(pid):
+        try:
+            p.resume()
+            n += 1
+        except psutil.Error:
+            pass
+    return n
+
+
+def stopped() -> list[int]:
+    """PIDs tuyos que están congelados (SIGSTOP)."""
+    out = []
+    for p in psutil.process_iter(["pid", "username", "status"]):
+        if p.info.get("username") == MY_USER and p.info.get("status") == psutil.STATUS_STOPPED:
+            out.append(p.info["pid"])
+    return out

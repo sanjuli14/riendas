@@ -35,6 +35,8 @@ class Smoke(gui.App):
             lambda: win.settings.save(),
             lambda: win.stack.set_visible_child_name("limpieza"),
             lambda: win.limit_dialog("Prueba", "cuerpo", lambda *a: None),
+            lambda: win.stack.set_visible_child_name("resumen"),
+            lambda: win.edit_group(None),
             lambda: self.quit(),
         ]
         for i, fn in enumerate(steps):

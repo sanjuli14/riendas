@@ -16,8 +16,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 import psutil  # noqa: E402
 
-from . import __version__, actions, clean, configio, limits  # noqa: E402
-from .config import DEFAULTS, human, load, parse_size  # noqa: E402
+from . import __version__, actions, clean, configio, groups, history, limits  # noqa: E402
+from .config import DEFAULTS, human, load, parse_size, scaled, total_ram  # noqa: E402
 from .procs import (is_protected, kill_tree, listening, mem_status, my_ancestors,  # noqa: E402
                     orphans, snapshot)
 
@@ -85,7 +85,7 @@ def suffix_row(title: str, widget: Gtk.Widget, subtitle: str = "") -> Adw.Action
 
 def size_entry(value) -> Gtk.Entry:
     e = Gtk.Entry(text=str(value), width_chars=7, max_width_chars=8, xalign=1)
-    e.set_tooltip_text("Tamaño: 512M, 2G, 1.5G…")
+    e.set_tooltip_text(f"Tamaño: 512M, 2G, 1.5G… o un % de tu RAM ({human(total_ram())}): 35%")
     e.connect("changed", lambda w: _mark_size(w))
     return e
 
@@ -163,6 +163,25 @@ class SummaryPage(Gtk.ScrolledWindow):
         self.scope_rows: dict[str, Adw.ActionRow] = {}
         page.add(self.scopes_group)
 
+        self.wg_group = Adw.PreferencesGroup(
+            title="Grupos de trabajo",
+            description="Varios programas (p. ej. Android Studio, VS Code, Claude y el navegador) con un límite "
+                        "conjunto. Se congelan, reanudan o cierran juntos.")
+        hdr = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        self.browser_btn = Gtk.Button(label="Limitar el navegador",
+                                      tooltip_text="Grupo listo para el navegador con el 40 % de tu RAM")
+        self.browser_btn.connect("clicked", lambda *_: win.browser_group())
+        newg = Gtk.Button(label="Nuevo grupo…")
+        newg.connect("clicked", lambda *_: win.edit_group(None))
+        hdr.append(self.browser_btn)
+        hdr.append(newg)
+        self.wg_group.set_header_suffix(hdr)
+        self.wg_empty = Adw.ActionRow(title="No hay grupos de trabajo",
+                                      subtitle="Crea uno con los programas que sueles tener abiertos a la vez.")
+        self.wg_group.add(self.wg_empty)
+        self.wg_rows: dict[str, Adw.ActionRow] = {}
+        page.add(self.wg_group)
+
         svc = Adw.PreferencesGroup(title="Vigilante y bandeja")
         self.watch_sw = Gtk.Switch()
         self.watch_row = suffix_row("Vigilante activo", self.watch_sw,
@@ -178,6 +197,23 @@ class SummaryPage(Gtk.ScrolledWindow):
         tray_now.connect("clicked", lambda *_: actions.spawn(["tray"]))
         svc.add(suffix_row("Bandeja", tray_now))
         page.add(svc)
+
+        sysg = Adw.PreferencesGroup(
+            title="Para PCs con poca RAM",
+            description="Ajustes del sistema que más se notan con 8 GB o menos. Piden contraseña.")
+        self.zram_btn = Gtk.Button(label="…", valign=Gtk.Align.CENTER, sensitive=False)
+        self.zram_btn.connect("clicked", lambda *_: self._toggle_system("zram"))
+        self.zram_row = suffix_row("zram: swap comprimida en la RAM", self.zram_btn,
+                                   "Cabe unas 3 veces más y es mucho más rápida que la swap en disco.")
+        sysg.add(self.zram_row)
+        self.prot_btn = Gtk.Button(label="…", valign=Gtk.Align.CENTER, sensitive=False)
+        self.prot_btn.connect("clicked", lambda *_: self._toggle_system("proteger"))
+        self.prot_row = suffix_row("Proteger el escritorio", self.prot_btn,
+                                   "Si falta RAM, se la quita a los programas antes que al escritorio.")
+        sysg.add(self.prot_row)
+        self.sys_state = {}
+        page.add(sysg)
+        self.refresh_system()
 
         danger = Adw.PreferencesGroup(title="Emergencia")
         b1 = Gtk.Button(label="Pánico")
@@ -211,15 +247,15 @@ class SummaryPage(Gtk.ScrolledWindow):
         box.append(card)
         return v, s, bar
 
-    @staticmethod
-    def collect():
+    def collect(self):
         vm, sw = mem_status()
-        return vm, sw, limits.list_scopes(), actions.watch_active(), actions.watch_installed()
+        return (vm, sw, limits.list_scopes(), actions.watch_active(), actions.watch_installed(),
+                groups.all_status(self.win.cfg))
 
     def apply(self, data) -> None:
         if isinstance(data, Exception):
             return
-        vm, sw, scopes, active, installed = data
+        vm, sw, scopes, active, installed, gsts = data
         v, s, bar = self.ram
         used = vm.total - vm.available
         v.set_label(f"{human(used)} de {human(vm.total)}")
@@ -249,6 +285,11 @@ class SummaryPage(Gtk.ScrolledWindow):
             row = self.scope_rows.get(unit)
             if row is None:
                 row = Adw.ActionRow(title=unit)
+                fr = Gtk.Button(icon_name="media-playback-pause-symbolic", valign=Gtk.Align.CENTER,
+                                tooltip_text="Congelar / reanudar sin perder el trabajo")
+                fr.connect("clicked", lambda _b, u=unit: self.win.toggle_freeze_scope(u))
+                row.add_suffix(fr)
+                row._freeze_btn = fr
                 lim = Gtk.Button(label="Límite…", valign=Gtk.Align.CENTER)
                 lim.connect("clicked", lambda _b, u=unit: self.win.change_scope_limit(u))
                 stop = Gtk.Button(icon_name="process-stop-symbolic", valign=Gtk.Align.CENTER,
@@ -259,10 +300,16 @@ class SummaryPage(Gtk.ScrolledWindow):
                 row.add_suffix(stop)
                 self.scopes_group.add(row)
                 self.scope_rows[unit] = row
-            row.set_subtitle(f"{sc.nprocs} procesos · usa {human(sc.mem_current)} · "
-                             f"freno {human(sc.mem_high)} · máx {human(sc.mem_max)}")
+            row.set_subtitle(("❄ CONGELADO · " if sc.frozen else "") +
+                             f"{sc.nprocs} procesos · usa {human(sc.mem_current)} · "
+                             f"freno {human(sc.mem_high)} · máx {human(sc.mem_max)}"
+                             + (f" · CPU {sc.cpu_quota} %" if sc.cpu_quota else "")
+                             + (f"\n⚠ {sc.brakes()}: puede ir a tirones" if sc.brakes() else ""))
+            row._freeze_btn.set_icon_name("media-playback-start-symbolic" if sc.frozen
+                                          else "media-playback-pause-symbolic")
             row._scope = sc
         self.empty.set_visible(not current)
+        self._apply_groups(gsts)
 
         self.watch_row.set_sensitive(installed)
         if not installed:
@@ -270,6 +317,96 @@ class SummaryPage(Gtk.ScrolledWindow):
         self.watch_sw.handler_block(self._watch_handler)
         self.watch_sw.set_active(active)
         self.watch_sw.handler_unblock(self._watch_handler)
+
+    # --- ajustes de sistema (se leen al abrir y tras cambiarlos: no hace falta cada 2 s) ---
+    def refresh_system(self) -> None:
+        from . import sistema
+        bg(lambda: (sistema.zram_status(), sistema.protect_status()), self._apply_system)
+
+    def _apply_system(self, res) -> None:
+        if isinstance(res, Exception):
+            return
+        zs, ps = res
+        self.sys_state = {"zram": zs.active, "proteger": ps.active}
+        self.zram_row.set_subtitle(f"Ahora: {zs.text()}. Cabe unas 3 veces más y es mucho más rápida "
+                                   "que la swap en disco.")
+        self.zram_btn.set_label("Quitar" if zs.active else "Activar")
+        self.zram_btn.set_sensitive(True)
+        if not ps.units:
+            self.prot_row.set_subtitle("No disponible en este escritorio (hace falta GNOME o KDE con systemd).")
+            self.prot_btn.set_sensitive(False)
+            return
+        self.prot_row.set_subtitle(f"Ahora: {ps.text()}. Si falta RAM, se la quita a los programas antes "
+                                   "que al escritorio.")
+        self.prot_btn.set_label("Quitar" if ps.active else "Activar")
+        self.prot_btn.set_sensitive(True)
+
+    def _toggle_system(self, what: str) -> None:
+        from . import sistema
+        on = not self.sys_state.get(what)
+        self.zram_btn.set_sensitive(False)
+        self.prot_btn.set_sensitive(False)
+
+        def work():
+            if what == "zram":
+                if not on and not sistema.zram_is_ours():
+                    raise RuntimeError("tu zram está configurada a mano; Riendas no la toca")
+                rc = sistema.zram_set(on)
+            else:
+                rc = sistema.protect_system(on)
+                if rc == 0:
+                    sistema.protect_user(on)
+            if rc != 0:
+                raise RuntimeError("no se aplicó (¿cancelaste la contraseña?)")
+        name = "zram" if what == "zram" else "Protección del escritorio"
+        bg(work, lambda r: (self.win.toast(f"✘ {name}: {r}" if isinstance(r, Exception) else
+                                           f"{name} {'activada' if on else 'quitada'}"), self.refresh_system()))
+
+    def _apply_groups(self, gsts) -> None:
+        current = {g.name: g for g in gsts}
+        for name in list(self.wg_rows):
+            if name not in current:
+                self.wg_group.remove(self.wg_rows.pop(name))
+        for name, st in current.items():
+            row = self.wg_rows.get(name)
+            if row is None:
+                row = Adw.ActionRow(title=name)
+                btns = {}
+                for key, icon, tip in (
+                        ("arm", "list-add-symbolic", "Meter en el grupo lo que está abierto"),
+                        ("freeze", "media-playback-pause-symbolic", "Congelar / reanudar sin perder nada"),
+                        ("edit", "document-edit-symbolic", "Editar el grupo"),
+                        ("stop", "process-stop-symbolic", "Cerrar todos los programas del grupo")):
+                    b = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, tooltip_text=tip)
+                    b.add_css_class("flat" if key != "stop" else "destructive-action")
+                    row.add_suffix(b)
+                    btns[key] = b
+                btns["arm"].connect("clicked", lambda _b, n=name: self.win.group_action(n, "arm"))
+                btns["freeze"].connect("clicked", lambda _b, n=name: self.win.group_action(n, "freeze"))
+                btns["edit"].connect("clicked", lambda _b, n=name: self.win.edit_group(n))
+                btns["stop"].connect("clicked", lambda _b, n=name: self.win.group_action(n, "stop"))
+                row._btns = btns
+                self.wg_group.add(row)
+                self.wg_rows[name] = row
+            row._status = st
+            procs = ", ".join(self.win.cfg["grupos"].get(name, {}).get("procesos", []))
+            if st.frozen:
+                state = "❄ CONGELADO"
+            elif st.active:
+                state = f"{st.nprocs} procesos · usa {human(st.mem_current)}"
+            else:
+                state = "Vacío"
+            lim = f" · máx {human(st.mem_max)}" if st.mem_max else ""
+            out = f" · {len(st.outside)} abiertos fuera" if st.outside else ""
+            warn = f"\n⚠ {st.brakes}: puede ir a tirones" if st.brakes else ""
+            row.set_subtitle(GLib.markup_escape_text(f"{state}{lim}{out}{warn}\n{procs}"))
+            row._btns["freeze"].set_icon_name("media-playback-start-symbolic" if st.frozen
+                                              else "media-playback-pause-symbolic")
+            row._btns["freeze"].set_sensitive(st.active)
+            row._btns["stop"].set_sensitive(st.active)
+            row._btns["arm"].set_sensitive(bool(st.outside) or not st.active)
+        self.wg_empty.set_visible(not current)
+        self.browser_btn.set_visible("navegador" not in self.win.cfg.get("grupos", {}))
 
     def _toggle_watch(self, sw, _p) -> None:
         on = sw.get_active()
@@ -506,11 +643,16 @@ class SettingsPage(Gtk.Box):
                                  description="Límites por defecto de «riendas ia» y «riendas run».")
         self.mem_max, self.mem_high, self.swap_max = (size_entry(ai["mem_max"]), size_entry(ai["mem_high"]),
                                                       size_entry(ai["swap_max"]))
-        self.cpu = spin(1, 6400, 50, ai["cpu"])
-        g.add(suffix_row("RAM máxima", self.mem_max, "Al pasarse, el kernel mata solo ese grupo"))
+        self.cpu = spin(0, 6400, 50, 0 if limits.is_auto(ai["cpu"]) else int(ai["cpu"] or 0))
+        self.tasks = spin(0, 100000, 256, ai.get("tasks") or 0)
+        g.add(suffix_row("RAM máxima", self.mem_max, f"2G o un % de tu RAM ({human(total_ram())}). "
+                                                     "Al pasarse, el kernel mata solo ese grupo"))
         g.add(suffix_row("Freno", self.mem_high, "A partir de aquí el grupo se ralentiza"))
         g.add(suffix_row("Swap máxima", self.swap_max, "0 = sin swap, evita que todo se ponga lento"))
-        g.add(suffix_row("CPU máxima (%)", self.cpu, "100 = un núcleo, 200 = dos"))
+        g.add(suffix_row("Tope de CPU (%)", self.cpu,
+                         f"0 = automático: {limits.auto_cpu_quota()} % (deja {limits.cpu_reserve()} "
+                         "núcleos libres para ti) y menos prioridad que tus programas"))
+        g.add(suffix_row("Máximo de procesos", self.tasks, "Frena scripts desbocados y fork bombs (0 = sin límite)"))
         page.add(g)
 
         w = cfg["watch"]
@@ -526,6 +668,13 @@ class SettingsPage(Gtk.Box):
         g.add(self.emergency)
         g.add(suffix_row("Espera tras una emergencia (segundos)", self.cooldown))
         g.add(suffix_row("Notificaciones de escritorio", self.notify_sw))
+        self.leak_min = spin(0, 240, 1, w.get("leak_minutes") or 0)
+        self.leak_growth = size_entry(w.get("leak_growth", "1G"))
+        self.orphan_min = spin(0, 1440, 5, w.get("orphan_minutes") or 0)
+        g.add(suffix_row("Avisar de fugas: crece sin parar durante (min)", self.leak_min, "0 = no vigilar fugas"))
+        g.add(suffix_row("…y creció al menos", self.leak_growth))
+        g.add(suffix_row("Cerrar servidores de desarrollo huérfanos tras (min)", self.orphan_min,
+                         "vite, next dev, uvicorn… que quedaron sin su terminal. 0 = nunca"))
         page.add(g)
 
         g = Adw.PreferencesGroup(title="Procesos protegidos",
@@ -584,7 +733,9 @@ class SettingsPage(Gtk.Box):
             "cmdline": Gtk.Entry(text=r.get("cmdline", "") or "", hexpand=True, placeholder_text="opcional"),
             "max_mem": size_entry(r.get("max_mem", "2G")),
             "action": combo_row("Acción", [("term", "Cierre limpio"), ("kill", "Cerrar de inmediato"),
-                                           ("notify", "Solo avisar")], r.get("action", "term")),
+                                           ("ask", "Preguntarme (notificación con botones)"),
+                                           ("freeze", "Congelar"), ("notify", "Solo avisar")],
+                                r.get("action", "term")),
             "tree": Gtk.Switch(active=bool(r.get("tree", True))),
             "strikes": spin(1, 20, 1, r.get("strikes", 2)),
         }
@@ -621,11 +772,16 @@ class SettingsPage(Gtk.Box):
             rules.append({k: v for k, v in r.items() if v != ""})
         return {
             "ai": {"mem_max": self.mem_max.get_text().strip(), "mem_high": self.mem_high.get_text().strip(),
-                   "swap_max": self.swap_max.get_text().strip(), "cpu": self.cpu.get_value_as_int()},
+                   "swap_max": self.swap_max.get_text().strip(),
+                   "cpu": self.cpu.get_value_as_int() or "auto",
+                   "tasks": self.tasks.get_value_as_int()},
             "watch": {"interval": round(self.interval.get_value(), 1),
                       "min_available_percent": self.min_avail.get_value_as_int(),
                       "emergency_action": combo_value(self.emergency),
-                      "cooldown": self.cooldown.get_value_as_int(), "notify": self.notify_sw.get_active()},
+                      "cooldown": self.cooldown.get_value_as_int(), "notify": self.notify_sw.get_active(),
+                      "leak_minutes": self.leak_min.get_value_as_int(),
+                      "leak_growth": self.leak_growth.get_text().strip(),
+                      "orphan_minutes": self.orphan_min.get_value_as_int()},
             "protected": {"names": [r.get_title() for r in self.prot_rows]},
             "rules": rules,
         }
@@ -637,8 +793,7 @@ class SettingsPage(Gtk.Box):
             dialog(self.win, "No se guardó", str(e), responses=(("cancel", "Entendido"),))
             return
         self.win.cfg = load()
-        restarted = actions.restart_watch_if_active()
-        self.win.toast(f"Guardado en {path}" + (" · vigilante reiniciado" if restarted else ""))
+        self.win.restart_watch(f"Guardado en {path}")
 
 
 class CleanPage(Gtk.ScrolledWindow):
@@ -818,6 +973,141 @@ class Window(Adw.ApplicationWindow):
         dialog(self, "¿Parar el grupo?", f"{unit}\nSe cierran todos sus procesos.",
                responses=(("cancel", "Cancelar"), ("ok", "Parar")), destructive="ok", on_response=go)
 
+    def restart_watch(self, msg: str | None) -> None:
+        """Reinicia el vigilante (si está activo) sin congelar la ventana: systemctl puede tardar."""
+        def done(r):
+            restarted = r is True
+            if msg:
+                self.toast(msg + (" · vigilante reiniciado" if restarted else ""))
+        bg(actions.restart_watch_if_active, done)
+
+    def toggle_freeze_scope(self, unit: str) -> None:
+        sc = getattr(self.summary.scope_rows.get(unit), "_scope", None)
+        frozen = bool(sc and sc.frozen)
+
+        def work():
+            (limits.thaw if frozen else limits.freeze)(unit)
+            history.record("reanudado" if frozen else "congelado", unit, "", "ventana")
+        bg(work, lambda r: (self.toast(f"✘ {r}" if isinstance(r, Exception) else
+                                       f"{unit} {'reanudado' if frozen else 'congelado'}"), self.refresh(now=True)))
+
+    def group_action(self, name: str, what: str) -> None:
+        g = self.cfg["grupos"].get(name)
+        row = self.summary.wg_rows.get(name)
+        st = getattr(row, "_status", None)
+        if g is None:
+            return
+        if what == "arm":
+            def work():
+                moved, errors = groups.arm(name, g, source="ventana")
+                if errors and not moved:
+                    raise RuntimeError("; ".join(errors))
+                return f"Grupo {name}: {len(moved)} programas dentro" + (f", {len(errors)} fallaron" if errors else "")
+            bg(work, lambda r: (self.toast(f"✘ {r}" if isinstance(r, Exception) else r), self.refresh(now=True)))
+        elif what == "freeze":
+            frozen = bool(st and st.frozen)
+            fn = groups.thaw if frozen else groups.freeze
+            bg(lambda: fn(name, "ventana"),
+               lambda r: (self.toast(f"✘ {r}" if isinstance(r, Exception) else
+                                     f"Grupo {name} {'reanudado' if frozen else 'congelado'}"), self.refresh(now=True)))
+        elif what == "stop":
+            def go(r):
+                if r == "ok":
+                    bg(lambda: groups.stop(name, "ventana"),
+                       lambda res: (self.toast(f"✘ {res}" if isinstance(res, Exception) else f"Grupo {name} cerrado"),
+                                    self.refresh(now=True)))
+            dialog(self, f"¿Cerrar el grupo {name}?",
+                   f"Se cierran todos sus programas ({st.nprocs if st else '?'} procesos). "
+                   "Lo que no hayas guardado se pierde.",
+                   responses=(("cancel", "Cancelar"), ("ok", "Cerrar todo")), destructive="ok", on_response=go)
+
+    def browser_group(self) -> None:
+        def go(r):
+            if r != "ok":
+                return
+            g = groups.preset("navegador")
+            try:
+                configio.save_section("grupos", {**self.cfg["grupos"], "navegador": g})
+            except Exception as e:  # noqa: BLE001
+                self.toast(f"✘ {e}")
+                return
+            self.cfg = load()
+            self.restart_watch(None)
+
+            def work():
+                moved, errors = groups.arm("navegador", g, source="ventana")
+                if errors and not moved:
+                    raise RuntimeError("; ".join(errors))
+                return len(moved)
+            bg(work, lambda n: (self.toast(f"✘ {n}" if isinstance(n, Exception) else
+                                           f"Navegador limitado ({n} dentro ahora; el resto entra al abrirse)"),
+                                self.refresh(now=True)))
+        dialog(self, "¿Limitar el navegador?",
+               f"Se crea el grupo «navegador» con el 40 % de tu RAM ({human(int(total_ram() * 0.4))}). "
+               "Si se pasa, el kernel cierra la pestaña que más gasta en vez de congelar la PC. "
+               "Funciona con Brave, Chrome, Chromium, Edge, Vivaldi, Opera y Firefox.",
+               responses=(("cancel", "Cancelar"), ("ok", "Limitar")), suggested="ok", on_response=go)
+
+    def edit_group(self, name: str | None) -> None:
+        g = dict(self.cfg["grupos"].get(name, {})) if name else {}
+        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        box.add_css_class("boxed-list")
+        name_e = Gtk.Entry(text=name or "", hexpand=True, placeholder_text="trabajo")
+        name_e.set_sensitive(name is None)
+        procs_e = Gtk.Entry(text=", ".join(g.get("procesos", [])), hexpand=True,
+                            placeholder_text="code, claude, firefox-esr, re:android-studio")
+        open_e = Gtk.Entry(text=", ".join(g.get("abrir", [])), hexpand=True, placeholder_text="opcional")
+        mem = size_entry(g.get("mem_max", "70%"))
+        auto = Gtk.Switch(active=bool(g.get("auto", True)))
+        box.append(suffix_row("Nombre", name_e, "Letras, números y _"))
+        box.append(suffix_row("Procesos", procs_e, "Nombre exacto, o re: para buscar en el comando"))
+        box.append(suffix_row("RAM máxima del grupo", mem, "2G o un % de tu RAM. El freno se pone al 85 %"))
+        box.append(suffix_row("Meter solo lo que abra después", auto, "Lo hace el vigilante"))
+        box.append(suffix_row("Programas para «abrir»", open_e, "Comandos separados por comas"))
+
+        def split(e):
+            return [x.strip() for x in e.get_text().split(",") if x.strip()]
+
+        def go(r):
+            if r == "delete":
+                gs = {k: v for k, v in self.cfg["grupos"].items() if k != name}
+            elif r == "ok":
+                n = name_e.get_text().strip()
+                try:
+                    parse_size(mem.get_text())  # valida
+                except ValueError as e:
+                    self.toast(str(e))
+                    return
+                if name is None and n in self.cfg["grupos"]:
+                    self.toast(f"Ya existe un grupo «{n}»: edítalo desde su botón o usa otro nombre")
+                    return
+                new = {**g, "procesos": split(procs_e), "mem_max": mem.get_text().strip(),
+                       "auto": auto.get_active()}
+                # el freno se recalcula solo si cambió el máximo (respeta un mem_high puesto a mano)
+                if not g.get("mem_high") or str(g.get("mem_max")) != mem.get_text().strip():
+                    new["mem_high"] = scaled(mem.get_text().strip(), 0.85)
+                if split(open_e):
+                    new["abrir"] = split(open_e)
+                else:
+                    new.pop("abrir", None)
+                gs = {**self.cfg["grupos"], n: new}
+            else:
+                return
+            try:
+                configio.save_section("grupos", gs)
+                if r == "ok":
+                    groups.apply_limits(n, new)
+            except Exception as e:  # noqa: BLE001
+                dialog(self, "No se guardó", str(e), responses=(("cancel", "Entendido"),))
+                return
+            self.cfg = load()
+            self.restart_watch("Grupo borrado" if r == "delete" else "Grupo guardado")
+            self.refresh(now=True)
+        responses = [("cancel", "Cancelar")] + ([("delete", "Borrar")] if name else []) + [("ok", "Guardar")]
+        dialog(self, f"Grupo {name}" if name else "Nuevo grupo de trabajo",
+               "Mira los nombres de tus programas en la pestaña Procesos.", responses=responses,
+               suggested="ok", extra=box, on_response=go)
+
     def change_scope_limit(self, unit: str) -> None:
         row = self.summary.scope_rows.get(unit)
         sc = getattr(row, "_scope", None)
@@ -835,7 +1125,7 @@ class Window(Adw.ApplicationWindow):
         mem = size_entry(current or self.cfg["ai"]["mem_max"])
         cpu = spin(0, 6400, 50, 0)
         box.append(suffix_row("RAM máxima", mem))
-        box.append(suffix_row("CPU máxima (%)", cpu, "0 = sin cambiar"))
+        box.append(suffix_row("CPU máxima (%)", cpu, "0 = sin cambiar. En navegadores e IDEs un tope de CPU da tirones"))
 
         def go(r):
             if r != "ok":
