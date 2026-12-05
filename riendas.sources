@@ -1,0 +1,6 @@
+# Repositorio de Riendas  ->  /etc/apt/sources.list.d/riendas.sources
+Types: deb
+URIs: https://sanjuli14.github.io/riendas
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/riendas.gpg

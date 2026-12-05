@@ -1,0 +1,34 @@
+Package: riendas
+Architecture: all
+Version: 0.3.0
+Priority: optional
+Section: utils
+Maintainer: Julio Cesar García García <sanjuli14@users.noreply.github.com>
+Installed-Size: 404
+Depends: python3 (>= 3.11), python3-psutil (>= 5.9), systemd, libnotify-bin
+Recommends: python3-textual (>= 0.61), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-gtk-3.0,
+ gir1.2-ayatanaappindicator3-0.1, pkexec | policykit-1
+Suggests: earlyoom, gnome-shell-extension-appindicator
+Filename: pool/main/r/riendas/riendas_0.3.0_all.deb
+Size: 67212
+MD5sum: 2639f22f4f3e38e7b40f89e8aef5143d
+SHA1: aaeab04b2c296f4f5c451f4fca62bdef33bed1bf
+SHA256: f43e6aefae86b482364b87dd1b3e004decd789219e5fb7234092dc0f44077c85
+SHA512: 4557d1f1b5471d9c19f669bdc7a0007a806d7e4d5c7805dbb0006717b845b11b67ed037d7de0fbcad53cd94d1d0939dcd0257fd840dd366fe818fb88ae7012b9
+Homepage: https://github.com/sanjuli14/riendas
+Description: mantén a raya los procesos que se comen la PC
+ Mata procesos con todos sus hijos (por PID, nombre o puerto), pone límites
+ reales de RAM/CPU con cgroups v2 vía systemd de usuario (sin root), abre una
+ terminal limitada para agentes de IA y trae un vigilante en segundo plano
+ con reglas por proceso y modo de emergencia cuando la RAM se agota.
+ .
+ Pensado sobre todo para PCs con poca RAM: límites en % de la RAM total, zram
+ y protección del escritorio para que no se congele cuando falta memoria.
+ Agrupa varios programas (IDE, navegador, agente de IA) en grupos de trabajo
+ con un límite conjunto que se congelan y reanudan juntos, pregunta con
+ notificaciones antes de cerrar, detecta fugas de memoria y guarda un historial.
+ .
+ Incluye limpieza de cachés de desarrollo, papelera, apt, logs y swap, y una
+ interfaz en la terminal (python3-textual), una ventana GTK4/libadwaita para
+ configurarlo todo y un ícono en la bandeja del sistema.
+
