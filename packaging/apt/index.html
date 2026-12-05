@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Riendas · repositorio APT</title>
+<style>
+  body { font: 16px/1.55 system-ui, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1.2rem; color: #222; }
+  pre { background: #f3f3f3; padding: .9rem 1rem; border-radius: 6px; overflow-x: auto; }
+  code { font-family: ui-monospace, monospace; font-size: .92em; }
+  @media (prefers-color-scheme: dark) { body { background: #1c1c1c; color: #ddd; } pre { background: #2a2a2a; } a { color: #8ab4f8; } }
+</style>
+</head>
+<body>
+<h1>Riendas · repositorio APT</h1>
+<p>Riendas evita que tus programas se coman toda la RAM. Pensado para PCs lentas o con poca memoria.
+Funciona en Debian 12 o más nuevo y Ubuntu 22.04 o más nuevo.</p>
+
+<h2>Instalar</h2>
+<pre><code>sudo wget -qO /usr/share/keyrings/riendas.gpg https://sanjuli14.github.io/riendas/riendas.gpg
+sudo wget -qO /etc/apt/sources.list.d/riendas.sources https://sanjuli14.github.io/riendas/riendas.sources
+sudo apt update
+sudo apt install riendas</code></pre>
+<p>Desde entonces se actualiza solo, con <code>sudo apt upgrade</code>.</p>
+
+<h2>Desinstalar</h2>
+<pre><code>riendas desinstalar
+sudo apt remove riendas
+sudo rm /etc/apt/sources.list.d/riendas.sources /usr/share/keyrings/riendas.gpg</code></pre>
+
+<p>Código, documentación y avisos: <a href="https://github.com/sanjuli14/riendas">github.com/sanjuli14/riendas</a></p>
+</body>
+</html>

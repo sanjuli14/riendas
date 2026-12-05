@@ -32,12 +32,12 @@ Todos los límites de fábrica están en **% de la RAM total** (la terminal IA, 
 
 Requisitos: Debian 12 o superior (o una derivada como Ubuntu 24.04+, Mint o MX) con escritorio y systemd.
 
-### Opción 1: paquete .deb (recomendada)
-
-Descarga el `.deb` de la [última versión](https://github.com/sanjuli14/riendas/releases/latest) e instálalo:
+### Opción 1: repositorio APT (recomendada, se actualiza sola)
 
 ```bash
-sudo apt install ./riendas_*_all.deb
+sudo wget -qO /usr/share/keyrings/riendas.gpg https://sanjuli14.github.io/riendas/riendas.gpg
+sudo wget -qO /etc/apt/sources.list.d/riendas.sources https://sanjuli14.github.io/riendas/riendas.sources
+sudo apt update && sudo apt install riendas
 riendas doctor
 riendas config --init                          # crea ~/.config/riendas/config.toml
 systemctl --user enable --now riendas-watch    # activa el vigilante (opcional)
@@ -45,7 +45,9 @@ systemctl --user enable --now riendas-watch    # activa el vigilante (opcional)
 
 `apt` instala solo las dependencias (`python3-psutil`, `python3-textual`, GTK4/libadwaita, AppIndicator, `libnotify-bin`, `pkexec`). El paquete además delega memoria, CPU e IO a los usuarios en systemd. Si `riendas doctor` dice que faltan controladores, **cierra sesión y vuelve a entrar**.
 
-Para desinstalar, ver [Desinstalar](#desinstalar).
+Las versiones nuevas llegan con `sudo apt upgrade`. También puedes bajar el `.deb` suelto de la [última versión](https://github.com/sanjuli14/riendas/releases/latest) e instalarlo con `sudo apt install ./riendas_*_all.deb`, pero así no se actualiza solo.
+
+Para desinstalar, ver [Desinstalar](#desinstalar) (y si usaste el repositorio: `sudo rm /etc/apt/sources.list.d/riendas.sources /usr/share/keyrings/riendas.gpg`).
 
 ### Opción 2: desde el código (sin root para el programa)
 
