@@ -398,5 +398,56 @@ class ReviewFixes(unittest.TestCase):
         self.assertIn("__main__.py ]", text)
 
 
+class ServiciosTest(unittest.TestCase):
+    def test_imprescindibles_y_nombres(self):
+        from riendas import root_helper as rh
+        for name in ("systemd-logind.service", "dbus.service", "gdm.service", "user@1000.service",
+                     "polkit.service", "riendas-watch.service"):
+            self.assertTrue(rh.essential(name), name)
+        for name in ("cups.service", "bluetooth.service", "ModemManager.service", "mariadb.service"):
+            self.assertFalse(rh.essential(name), name)
+        self.assertTrue(rh.essential("org.gnome.Shell@wayland.service", user=True))
+        self.assertFalse(rh.essential("localsearch-3.service", user=True))
+        for bad in ("a;rm.service", "--root=/.service", "../x.service", "cups", "cups.socket", ""):
+            self.assertFalse(rh.valid_name(bad), bad)
+
+    def test_root_helper_solo_acepta_lo_permitido(self):
+        from riendas import root_helper as rh
+        self.assertTrue(rh._arg_ok("svc-off:cups.service"))
+        self.assertTrue(rh._arg_ok("radio-off:bluetooth"))
+        for bad in ("svc-off:systemd-journald.service", "svc-on:gdm.service", "radio-off:eth0",
+                    "svc-off:x;reboot.service", "rm -rf /"):
+            self.assertFalse(rh._arg_ok(bad), bad)
+
+
+    def test_apply_dice_cuales_fallaron(self):
+        from riendas import servicios
+        # contraseña cancelada: cups sigue encendido → fallido; el de la sesión sí cambió
+        estado = {("cups.service", False): True, ("zz.service", True): False}
+        with mock.patch.object(servicios, "system_set", return_value=126), \
+             mock.patch.object(servicios, "user_set", return_value=0), \
+             mock.patch.object(servicios, "unit_on", side_effect=lambda n, user=False: estado[(n, user)]), \
+             mock.patch.object(servicios.history, "record"):
+            failed = servicios.apply({("cups.service", False): False, ("zz.service", True): False})
+        self.assertEqual(failed, {"cups.service"})
+
+    def test_alias_de_imprescindible_no_se_toca(self):
+        from riendas import root_helper as rh
+        with mock.patch.object(rh, "_show", return_value={"Id": "systemd-logind.service"}), \
+             mock.patch.object(rh.subprocess, "call") as call:
+            self.assertEqual(rh.set_units("login-alias.service", False), 2)
+        call.assert_not_called()
+
+    def test_helper_apunta_aunque_falle_a_medias(self):
+        from riendas import root_helper as rh
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(rh, "SERVICES_OFF", f"{d}/apagados"), \
+                 mock.patch.object(rh.os, "geteuid", return_value=0), \
+                 mock.patch.object(rh, "set_units", return_value=1), \
+                 mock.patch.object(rh, "unit_on", return_value=False):
+                rh.main(["svc-off:cups.service"])     # el .socket falló, pero cups quedó apagado
+                self.assertEqual(rh.recorded(), {"cups.service"})
+
+
 if __name__ == "__main__":
     unittest.main()

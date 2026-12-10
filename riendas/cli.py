@@ -634,6 +634,75 @@ def cmd_zram(a, cfg):
     return rc
 
 
+def cmd_services(a, cfg):
+    from . import servicios
+    if a.accion in ("apagar", "encender"):
+        if not a.nombres:
+            print(f"Uso: riendas servicios {a.accion} NOMBRE...   (mira los nombres con: riendas servicios)")
+            return 2
+        on = a.accion == "encender"
+        catalog = servicios.services_by_name(True if a.sesion else None)
+        changes = {}
+        for n in a.nombres:
+            sv = catalog.get(n if n.endswith(".service") else f"{n}.service")
+            if sv is None:
+                print(f"✘ No existe el servicio {n}")
+                return 1
+            if not sv.can_toggle:
+                print(f"✘ {sv.name}: no se puede tocar (es imprescindible)")
+                return 1
+            if sv.risky and not on:
+                print(f"⚠ {sv.name}: {sv.hint}")
+                if not _confirm("¿Apagarlo igual?", a.yes):
+                    return 1
+            changes[(sv.name, sv.user)] = on
+        failed = servicios.apply(changes)
+        for (name, user) in changes:
+            if name in failed:
+                why = "" if user else " (¿cancelaste la contraseña?)"
+                print(f"✘ {name}: no se pudo {'encender' if on else 'apagar'}{why}")
+            else:
+                print(f"✔ {name} {'encendido' if on else 'apagado (sigue así al reiniciar)'}")
+        return 1 if failed else 0
+    for r in servicios.radios():
+        if r.present:
+            st = "encendido" if r.on else ("apagado por interruptor físico" if r.hard else "apagado")
+            print(f"{r.label}: {st}")
+    rows = []
+    for user in ((True,) if a.sesion else (False, True)):
+        for sv in servicios.list_services(user):
+            if not a.todos and not sv.on:
+                continue
+            rows.append([sv.name[:40], human(sv.mem) if sv.mem else "-", sv.state_text(),
+                         "sesión" if user else "sistema",
+                         "imprescindible" if not sv.can_toggle else (sv.hint or sv.desc)])
+    print()
+    _table(rows, ["SERVICIO", "RAM", "ESTADO", "DE", "QUÉ ES"])
+    print("\nApagar (sigue apagado al reiniciar):  riendas servicios apagar NOMBRE"
+          "\nVolver a encender:                     riendas servicios encender NOMBRE"
+          + ("" if a.todos else "\nVer también los apagados:              riendas servicios --todos"))
+    return 0
+
+
+def cmd_radio(a, cfg):
+    from . import servicios
+    radios = {r.key: r for r in servicios.radios()}
+    if a.estado is None:
+        for r in radios.values():
+            print(f"{r.label}: " + ("no hay" if not r.present else "encendido" if r.on else "apagado"))
+        return 0
+    r = radios[a.radio]
+    if not r.present:
+        print(f"✘ Esta PC no tiene {r.label}")
+        return 1
+    if r.hard and a.estado == "on":
+        print(f"✘ {r.label} está apagado por un interruptor físico o una tecla (Fn): enciéndelo ahí")
+        return 1
+    rc = servicios.radio_set(a.radio, a.estado == "on")
+    print(("✔ " if rc == 0 else "✘ ") + f"{r.label} " + ("encendido" if a.estado == "on" else "apagado"))
+    return rc
+
+
 def cmd_uninstall(a, cfg):
     """Deshace todo lo que Riendas cambió, para desinstalar sin dejar nada configurado."""
     from . import actions, history, sistema, wrap
@@ -645,6 +714,10 @@ def cmd_uninstall(a, cfg):
         print(f"  · el envoltorio de {', '.join(wrap.installed())} (y su línea en ~/.bashrc / ~/.zshrc)")
     if sistema.user_leftovers():
         print("  · las reservas de memoria de tu escritorio")
+    from . import servicios
+    user_svcs = sorted(servicios.user_recorded())
+    if user_svcs:
+        print(f"  · se vuelven a encender los servicios de tu sesión que apagaste: {', '.join(user_svcs)}")
     if sys_left:
         print(f"  · en el sistema (pide contraseña): {', '.join(sys_left)}")
     if a.todo:
@@ -658,6 +731,11 @@ def cmd_uninstall(a, cfg):
     actions.set_tray_autostart(False)
     wrap.uninstall()
     sistema.protect_user(False)
+    for name in user_svcs:
+        try:
+            servicios.user_set(name, True)
+        except Exception:  # noqa: BLE001
+            pass
     rc = 0
     if sys_left:
         rc = clean.run_root(["deshacer"])
@@ -1003,6 +1081,20 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--activar", action="store_true")
     g.add_argument("--quitar", action="store_true")
     s.set_defaults(fn=cmd_zram)
+
+    s = sub.add_parser("servicios", aliases=["services"],
+                       help="Servicios de systemd: cuánta RAM gastan, apagarlos o encenderlos")
+    s.add_argument("accion", nargs="?", choices=["apagar", "encender"])
+    s.add_argument("nombres", nargs="*", help="bluetooth, cups... (con o sin .service)")
+    s.add_argument("--sesion", action="store_true", help="Solo los de tu sesión (systemctl --user)")
+    s.add_argument("--todos", action="store_true", help="Mostrar también los apagados")
+    s.add_argument("-y", "--yes", action="store_true")
+    s.set_defaults(fn=cmd_services)
+
+    for radio, label in (("wifi", "Wi-Fi"), ("bluetooth", "Bluetooth")):
+        s = sub.add_parser(radio, help=f"Encender o apagar el {label}: riendas {radio} off")
+        s.add_argument("estado", nargs="?", choices=["on", "off"])
+        s.set_defaults(fn=cmd_radio, radio=radio)
 
     s = sub.add_parser("desinstalar", help="Deshacer todo lo que Riendas configuró (antes de desinstalar)")
     s.add_argument("--todo", action="store_true", help="Borrar también tu configuración e historial")

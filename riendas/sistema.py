@@ -192,6 +192,9 @@ def system_leftovers() -> list[str]:
                 out.append(what)
         except OSError:
             pass
+    from .servicios import system_recorded
+    if system_recorded():
+        out.append(f"volver a encender los servicios que apagaste ({', '.join(sorted(system_recorded()))})")
     return out
 
 

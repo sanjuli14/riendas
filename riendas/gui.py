@@ -16,7 +16,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 import psutil  # noqa: E402
 
-from . import __version__, actions, clean, configio, groups, history, limits  # noqa: E402
+from . import __version__, actions, clean, configio, groups, history, limits, servicios  # noqa: E402
 from .config import DEFAULTS, human, load, parse_size, scaled, total_ram  # noqa: E402
 from .procs import (is_protected, kill_tree, listening, mem_status, my_ancestors,  # noqa: E402
                     orphans, snapshot)
@@ -64,6 +64,10 @@ def dialog(win, heading: str, body: str = "", responses=(("cancel", "Cancelar"),
         d.set_default_response(suggested)
     d.set_close_response("cancel")
     if extra is not None:
+        # AlertDialog es estrecho (pensado para avisos): con un formulario dentro, las filas se aplastan
+        extra.set_size_request(480, -1)
+        if hasattr(d, "set_prefer_wide_layout"):
+            d.set_prefer_wide_layout(True)
         d.set_extra_child(extra)
     if on_response:
         d.connect("response", lambda _d, r: on_response(r))
@@ -72,6 +76,24 @@ def dialog(win, heading: str, body: str = "", responses=(("cancel", "Cancelar"),
     else:
         d.present()
     return d
+
+
+def full_page(**kw) -> Adw.PreferencesPage:
+    """Un PreferencesPage que usa todo el ancho de la ventana. Por dentro centra el contenido con un
+    Adw.Clamp de ~600 px y no hay propiedad para cambiarlo, así que se busca ese Clamp y se ensancha."""
+    page = Adw.PreferencesPage(**kw)
+    pending = [page]
+    while pending:
+        w = pending.pop()
+        if isinstance(w, Adw.Clamp):
+            w.set_maximum_size(100_000)
+            w.set_tightening_threshold(100_000)
+            break
+        child = w.get_first_child()
+        while child is not None:
+            pending.append(child)
+            child = child.get_next_sibling()
+    return page
 
 
 def suffix_row(title: str, widget: Gtk.Widget, subtitle: str = "") -> Adw.ActionRow:
@@ -139,7 +161,7 @@ class SummaryPage(Gtk.ScrolledWindow):
     def __init__(self, win: "Window") -> None:
         super().__init__(vexpand=True)
         self.win = win
-        page = Adw.PreferencesPage()
+        page = full_page()
         self.set_child(page)
 
         stats = Gtk.Box(spacing=12, homogeneous=True, margin_top=6)
@@ -635,7 +657,7 @@ class SettingsPage(Gtk.Box):
         except Exception as e:  # noqa: BLE001
             cfg = configio.load_editable(Path("/nonexistent"))
             self.status.set_label(f"No pude leer la configuración ({e}); se muestran los valores de fábrica")
-        page = Adw.PreferencesPage(vexpand=True)
+        page = full_page(vexpand=True)
         self.holder.append(page)
 
         ai = cfg["ai"]
@@ -800,7 +822,7 @@ class CleanPage(Gtk.ScrolledWindow):
     def __init__(self, win: "Window") -> None:
         super().__init__(vexpand=True)
         self.win = win
-        page = Adw.PreferencesPage()
+        page = full_page()
         self.set_child(page)
         g = Adw.PreferencesGroup(
             title="Liberar disco",
@@ -866,6 +888,209 @@ class CleanPage(Gtk.ScrolledWindow):
         bg(work, done)
 
 
+class ServicesPage(Gtk.ScrolledWindow):
+    """Radios (Wi-Fi, Bluetooth) y todos los servicios de systemd, con cuánta RAM gasta cada uno.
+    Los interruptores de servicios se juntan y se aplican con un botón: una sola contraseña."""
+
+    def __init__(self, win: "Window") -> None:
+        super().__init__(vexpand=True)
+        self.win = win
+        self.loaded = False
+        self.loading = False
+        self.reload_after = False
+        self.pending: dict[tuple[str, bool], bool] = {}
+        self.rows: list[Adw.ActionRow] = []
+        page = full_page()
+        self.set_child(page)
+
+        self.radio_group = Adw.PreferencesGroup(
+            title="Radios", description="Apagadas no gastan batería ni despiertan sus servicios. "
+                                        "Siguen igual al reiniciar.")
+        self.radio_switches: dict[str, tuple[Gtk.Switch, Adw.ActionRow]] = {}
+        for key, (_kind, label) in servicios.RADIOS.items():
+            sw = Gtk.Switch(valign=Gtk.Align.CENTER)
+            row = Adw.ActionRow(title=label)
+            row.add_suffix(sw)
+            row.set_activatable_widget(sw)
+            sw._handler = sw.connect("notify::active", lambda w, _p, k=key: self.toggle_radio(k, w))
+            self.radio_group.add(row)
+            self.radio_switches[key] = (sw, row)
+        page.add(self.radio_group)
+
+        g = Adw.PreferencesGroup(
+            title="Servicios",
+            description="Programas que arrancan con la PC. Apagar uno lo para ya y no vuelve a arrancar al "
+                        "reiniciar. Los imprescindibles no se pueden apagar. Los del sistema piden contraseña.")
+        self.apply_btn = Gtk.Button(label="Aplicar cambios", valign=Gtk.Align.CENTER, sensitive=False)
+        self.apply_btn.add_css_class("suggested-action")
+        self.apply_btn.connect("clicked", lambda *_: self.apply())
+        g.set_header_suffix(self.apply_btn)
+
+        bar = Gtk.Box(spacing=8, margin_bottom=12)
+        self.search = Gtk.SearchEntry(hexpand=True)
+        if self.search.find_property("placeholder-text"):   # GTK 4.10+
+            self.search.set_property("placeholder-text", "Buscar servicio")
+        self.search.connect("search-changed", lambda *_: self.refilter())
+        bar.append(self.search)
+        scope = Gtk.Box()
+        scope.add_css_class("linked")
+        self.btn_sys = Gtk.ToggleButton(label="Sistema", active=True)
+        self.btn_user = Gtk.ToggleButton(label="Tu sesión", group=self.btn_sys)
+        for b in (self.btn_sys, self.btn_user):
+            b.connect("toggled", lambda b: b.get_active() and self.refilter())
+            scope.append(b)
+        bar.append(scope)
+        self.show_off = Gtk.CheckButton(label="Ver apagados")
+        self.show_off.connect("toggled", lambda *_: self.refilter())
+        bar.append(self.show_off)
+        g.add(bar)
+
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.list.add_css_class("boxed-list")
+        self.list.set_filter_func(self._visible)
+        self.list.set_placeholder(Gtk.Label(label="Cargando…", margin_top=18, margin_bottom=18))
+        g.add(self.list)
+        page.add(g)
+
+    # --- cargar ---
+    def load(self, force: bool = False) -> None:
+        if self.loading:
+            # ya hay una lectura en marcha, pero puede ser de antes del cambio: repetir al terminar
+            self.reload_after = self.reload_after or force
+            return
+        if self.loaded and not force:
+            return
+        self.loading = True
+
+        def work():
+            return servicios.radios(), servicios.list_services(False) + servicios.list_services(True)
+        bg(work, self._loaded)
+
+    def _loaded(self, res) -> None:
+        self.loading = False
+        if self.reload_after:
+            self.reload_after = False
+            self.load(force=True)
+            return
+        if isinstance(res, Exception):
+            self.win.toast(f"✘ No pude leer los servicios: {res}")
+            return
+        self.loaded = True
+        radios, svcs = res
+        self.set_radios(radios)
+        self.pending.clear()
+        self._update_apply()
+        for r in self.rows:
+            self.list.remove(r)
+        self.rows = [self._row(sv) for sv in svcs]
+        for r in self.rows:
+            self.list.append(r)
+        self.list.set_placeholder(Gtk.Label(label="Nada que mostrar", margin_top=18, margin_bottom=18))
+
+    def set_radios(self, radios) -> None:
+        for r in radios:
+            sw, row = self.radio_switches[r.key]
+            row.set_visible(r.present)
+            sw.handler_block(sw._handler)
+            sw.set_active(r.on)
+            sw.handler_unblock(sw._handler)
+            sw.set_sensitive(not r.hard)
+            row.set_subtitle("Apagado con el interruptor físico o una tecla (Fn)" if r.hard else "")
+        self.radio_group.set_visible(any(r.present for r in radios))
+
+    def _row(self, sv) -> Adw.ActionRow:
+        sub = sv.state_text() + (f" · {human(sv.mem)}" if sv.mem else "")
+        info = sv.hint or (sv.desc if sv.desc != sv.name else "")
+        row = Adw.ActionRow(title=GLib.markup_escape_text(sv.name),
+                            subtitle=GLib.markup_escape_text(f"{info}\n{sub}" if info else sub))
+        row.set_subtitle_lines(2)
+        row._sv = sv
+        if sv.can_toggle:
+            sw = Gtk.Switch(active=sv.on, valign=Gtk.Align.CENTER)
+            sw.connect("notify::active", lambda w, _p, row=row: self.toggle(row, w.get_active()))
+            row.add_suffix(sw)
+            row.set_activatable_widget(sw)
+        else:
+            tag = Gtk.Label(label="imprescindible", valign=Gtk.Align.CENTER)
+            tag.add_css_class("dim-label")
+            row.add_suffix(tag)
+        return row
+
+    def _visible(self, row) -> bool:
+        sv = row._sv
+        if sv.user != self.btn_user.get_active():
+            return False
+        key = (sv.name, sv.user)
+        if not self.show_off.get_active() and not sv.on and key not in self.pending:
+            return False
+        q = self.search.get_text().strip().lower()
+        return not q or q in sv.name.lower() or q in sv.desc.lower() or q in sv.hint.lower()
+
+    def refilter(self) -> None:
+        self.list.invalidate_filter()
+
+    # --- cambios ---
+    def toggle(self, row, on: bool) -> None:
+        sv = row._sv
+        key = (sv.name, sv.user)
+        if on == sv.on:
+            self.pending.pop(key, None)
+            row.remove_css_class("accent")
+        else:
+            self.pending[key] = on
+            row.add_css_class("accent")
+        self._update_apply()
+
+    def _update_apply(self) -> None:
+        n = len(self.pending)
+        self.apply_btn.set_sensitive(n > 0)
+        self.apply_btn.set_label(f"Aplicar cambios ({n})" if n else "Aplicar cambios")
+
+    def apply(self) -> None:
+        if not self.pending:
+            return
+        changes = dict(self.pending)
+        off = [n for (n, _u), on in changes.items() if not on]
+        risky = [n for n in off if n in servicios.RISKY]
+
+        def go(r):
+            if r != "ok":
+                return
+            self.apply_btn.set_sensitive(False)
+
+            def done(res):
+                if isinstance(res, Exception):
+                    self.win.toast(f"✘ {res}")
+                elif res:
+                    self.win.toast("✘ No se pudo cambiar: " + ", ".join(sorted(res)))
+                else:
+                    self.win.toast(f"✔ {len(changes)} servicio(s) cambiados")
+                self.load(force=True)
+            bg(lambda: servicios.apply(changes), done)
+        lines = [f"{'Encender' if on else 'Apagar'} {n}" for (n, _u), on in changes.items()]
+        body = "\n".join(lines)
+        if risky:
+            body += "\n\n⚠ " + "\n⚠ ".join(f"{n}: {servicios.HINTS[n]}" for n in risky)
+        if any(not u for (_n, u) in changes):
+            body += "\n\nLos del sistema piden tu contraseña."
+        dialog(self.win, "¿Aplicar estos cambios?", body, responses=(("cancel", "Cancelar"), ("ok", "Aplicar")),
+               destructive="ok" if risky else None, suggested=None if risky else "ok", on_response=go)
+
+    def toggle_radio(self, key: str, sw: Gtk.Switch) -> None:
+        on = sw.get_active()
+        sw.set_sensitive(False)
+
+        def done(res):
+            sw.set_sensitive(True)
+            label = servicios.RADIOS[key][1]
+            if isinstance(res, Exception) or res != 0:
+                self.win.toast(f"✘ No se pudo cambiar el {label}")
+            else:
+                self.win.toast(f"{label} {'encendido' if on else 'apagado'}")
+            self.set_radios(servicios.radios())
+        bg(lambda: servicios.radio_set(key, on), done)
+
+
 # ---------- ventana ----------
 
 class Window(Adw.ApplicationWindow):
@@ -885,9 +1110,11 @@ class Window(Adw.ApplicationWindow):
         self.procs = ProcessesPage(self)
         self.settings = SettingsPage(self)
         self.cleaner = CleanPage(self)
+        self.services = ServicesPage(self)
         for widget, name, title, icon in (
                 (self.summary, "resumen", "Resumen", "utilities-system-monitor-symbolic"),
                 (self.procs, "procesos", "Procesos", "view-list-symbolic"),
+                (self.services, "servicios", "Servicios", "network-wireless-symbolic"),
                 (self.settings, "config", "Configuración", "emblem-system-symbolic"),
                 (self.cleaner, "limpieza", "Limpieza", "user-trash-symbolic")):
             self.stack.add_titled_with_icon(widget, name, title, icon)
@@ -922,6 +1149,8 @@ class Window(Adw.ApplicationWindow):
     def _page_changed(self) -> None:
         if self.stack.get_visible_child_name() == "limpieza":
             self.cleaner.estimate()
+        elif self.stack.get_visible_child_name() == "servicios":
+            self.services.load()
         self.refresh(now=True)
 
     def refresh(self, now: bool = False) -> None:
@@ -1052,18 +1281,20 @@ class Window(Adw.ApplicationWindow):
         g = dict(self.cfg["grupos"].get(name, {})) if name else {}
         box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         box.add_css_class("boxed-list")
-        name_e = Gtk.Entry(text=name or "", hexpand=True, placeholder_text="trabajo")
+        # Los campos de texto largo como EntryRow: el texto ocupa todo el ancho de la fila
+        name_e = Adw.EntryRow(title="Nombre (letras, números y _)", text=name or "")
         name_e.set_sensitive(name is None)
-        procs_e = Gtk.Entry(text=", ".join(g.get("procesos", [])), hexpand=True,
-                            placeholder_text="code, claude, firefox-esr, re:android-studio")
-        open_e = Gtk.Entry(text=", ".join(g.get("abrir", [])), hexpand=True, placeholder_text="opcional")
+        procs_e = Adw.EntryRow(title="Procesos, separados por comas", text=", ".join(g.get("procesos", [])))
+        procs_e.set_tooltip_text("Nombre exacto (code, firefox-esr) o re: para buscar en el comando (re:android-studio)")
+        open_e = Adw.EntryRow(title="Programas para «abrir» (opcional, separados por comas)",
+                              text=", ".join(g.get("abrir", [])))
         mem = size_entry(g.get("mem_max", "70%"))
         auto = Gtk.Switch(active=bool(g.get("auto", True)))
-        box.append(suffix_row("Nombre", name_e, "Letras, números y _"))
-        box.append(suffix_row("Procesos", procs_e, "Nombre exacto, o re: para buscar en el comando"))
+        box.append(name_e)
+        box.append(procs_e)
         box.append(suffix_row("RAM máxima del grupo", mem, "2G o un % de tu RAM. El freno se pone al 85 %"))
         box.append(suffix_row("Meter solo lo que abra después", auto, "Lo hace el vigilante"))
-        box.append(suffix_row("Programas para «abrir»", open_e, "Comandos separados por comas"))
+        box.append(open_e)
 
         def split(e):
             return [x.strip() for x in e.get_text().split(",") if x.strip()]
@@ -1105,7 +1336,8 @@ class Window(Adw.ApplicationWindow):
             self.refresh(now=True)
         responses = [("cancel", "Cancelar")] + ([("delete", "Borrar")] if name else []) + [("ok", "Guardar")]
         dialog(self, f"Grupo {name}" if name else "Nuevo grupo de trabajo",
-               "Mira los nombres de tus programas en la pestaña Procesos.", responses=responses,
+               "Mira los nombres de tus programas en la pestaña Procesos. Escribe el nombre exacto "
+               "(code, firefox-esr) o re: para buscar en el comando (re:android-studio).", responses=responses,
                suggested="ok", extra=box, on_response=go)
 
     def change_scope_limit(self, unit: str) -> None:

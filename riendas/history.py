@@ -15,7 +15,8 @@ KINDS = {
     "cerrado": "cerró", "forzado": "forzó el cierre de", "congelado": "congeló", "reanudado": "reanudó",
     "parado": "paró", "aviso": "avisó de", "fuga": "posible fuga en", "huerfano": "cerró huérfano",
     "emergencia": "emergencia", "panico": "pánico", "agrupado": "metió en grupo", "limite": "cambió límite de",
-    "ignorado": "ignoró", "ampliado": "dio más margen a",
+    "ignorado": "ignoró", "ampliado": "dio más margen a", "servicio_off": "apagó el servicio",
+    "servicio_on": "encendió el servicio", "radio_off": "apagó", "radio_on": "encendió",
 }
 
 

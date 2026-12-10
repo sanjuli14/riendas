@@ -82,9 +82,10 @@ python -m riendas doctor
 ```bash
 riendas gui          # o busca "Riendas" en el menú de aplicaciones
 ```
-Cuatro pestañas:
+Cinco pestañas:
 - **Resumen:** RAM, swap y grupos con límite en vivo (congelar, cambiar límite o parar cada grupo), **grupos de trabajo** (crear, editar, meter lo abierto, congelar/reanudar, cerrar), interruptor del vigilante, bandeja al iniciar sesión y botones de pánico.
 - **Procesos:** tabla ordenable con filtro y vistas de todos / puertos / huérfanos. Terminar, forzar o limitar el proceso seleccionado.
+- **Servicios:** Wi-Fi y Bluetooth con un interruptor, y todos los servicios de systemd (del sistema y de tu sesión) con la RAM que gasta cada uno. Marca los que quieras cambiar y pulsa **Aplicar cambios**: los del sistema piden contraseña una sola vez.
 - **Configuración:** límites de la terminal IA (también el máximo de procesos), ajustes del vigilante (fugas, huérfanos), procesos protegidos y reglas, sin tocar el archivo a mano. Al guardar valida todo, deja una copia `config.toml.bak` la primera vez y reinicia el vigilante si está activo.
 - **Limpieza:** cada tarea con su tamaño estimado; las de sistema piden contraseña.
 
@@ -248,18 +249,34 @@ riendas clean --user --dry-run
 ```
 Algo importante: Linux usa la RAM libre como caché de disco **a propósito** y la suelta sola cuando otro programa la necesita. Por eso `drop` existe pero casi nunca mejora nada. Lo que de verdad libera RAM es cerrar o limitar procesos. Lo que de verdad libera disco son las cachés.
 
+### Servicios, Wi-Fi y Bluetooth
+```bash
+riendas servicios                       # los que están encendidos, los que más RAM gastan primero
+riendas servicios --todos               # también los apagados
+riendas servicios apagar bluetooth cups # se paran ya y no vuelven a arrancar al reiniciar
+riendas servicios encender cups
+riendas servicios --sesion              # solo los de tu sesión (systemctl --user, sin contraseña)
+riendas wifi off                        # o on; igual con: riendas bluetooth off
+```
+Apagar un servicio es `systemctl disable --now`, y también se apagan su `.socket` y su `.path`: si no, lo vuelven a despertar (le pasa a cups). Los servicios *static* (los arranca otro, sin sección `[Install]`) no se pueden desactivar, así que se enmascaran (`mask`). Encenderlos deshace todo eso.
+
+Los imprescindibles para arrancar, entrar o tener escritorio (systemd, dbus, el gestor de sesión, polkit, gnome-shell, pipewire…) no se pueden apagar, y el ayudante con privilegios lo comprueba otra vez por su cuenta. Para apagar algo delicado, como NetworkManager, se pide confirmación. Las radios se apagan con `rfkill`, sin contraseña, y siguen igual al reiniciar.
+
+Riendas apunta lo que apagó, y `riendas desinstalar` lo vuelve a encender.
+
 ## Desinstalar
 ```bash
 riendas desinstalar          # deshace todo lo que Riendas configuró (pregunta antes)
 riendas desinstalar --todo   # ...y borra también tu configuración e historial
 sudo apt remove riendas
 ```
-`riendas desinstalar` desactiva el vigilante y la bandeja al iniciar sesión, quita el envoltorio de `~/.bashrc`/`~/.zshrc` y las reservas de memoria del escritorio, y con tu contraseña deshace la protección de `user.slice` y la zram.
+`riendas desinstalar` desactiva el vigilante y la bandeja al iniciar sesión, quita el envoltorio de `~/.bashrc`/`~/.zshrc` y las reservas de memoria del escritorio, vuelve a encender los servicios que apagaste con Riendas, y con tu contraseña deshace la protección de `user.slice` y la zram.
 
 Si te saltas ese paso, no pasa nada grave:
 - **`apt remove` deshace la parte de sistema:** la protección del escritorio y la zram (solo los archivos que creó Riendas; una zram configurada a mano no se toca). El paquete `systemd-zram-generator` queda marcado como automático, así que `sudo apt autoremove` lo quita.
 - **Tus comandos siguen funcionando:** si el envoltorio quedó en `~/.bashrc`, `claude`, `aider`… se ejecutan normal, sin límite, cuando Riendas ya no está.
 - **En tu carpeta personal quedan archivos sueltos sin efecto:** tu configuración, el historial y las reservas del escritorio. Las reservas no hacen nada sin la parte de sistema. `apt` nunca toca tu carpeta personal; bórralos con `riendas desinstalar --todo` antes de quitar el paquete, o a mano: `~/.config/riendas`, `~/.local/state/riendas`, `~/.cache/riendas` y `~/.config/systemd/user/*.d/50-riendas-proteger.conf`.
+- **Los servicios que apagaste siguen apagados:** enciéndelos con `sudo systemctl unmask NOMBRE && sudo systemctl enable --now NOMBRE` (sin `sudo` y con `--user` si eran de tu sesión). La lista de los del sistema está en `/var/lib/riendas/servicios-apagados`.
 - **Los grupos activos** (programas metidos en grupos, límites puestos) duran hasta que cierras esos programas o reinicias.
 
 ## Detalles técnicos
