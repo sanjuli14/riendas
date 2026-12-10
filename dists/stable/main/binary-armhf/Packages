@@ -32,3 +32,37 @@ Description: mantén a raya los procesos que se comen la PC
  interfaz en la terminal (python3-textual), una ventana GTK4/libadwaita para
  configurarlo todo y un ícono en la bandeja del sistema.
 
+Package: riendas
+Architecture: all
+Version: 0.4.0
+Priority: optional
+Section: utils
+Maintainer: Julio Cesar García García <sanjuli14@users.noreply.github.com>
+Installed-Size: 444
+Depends: python3 (>= 3.11), python3-psutil (>= 5.9), systemd, libnotify-bin
+Recommends: python3-textual (>= 0.61), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-gtk-3.0,
+ gir1.2-ayatanaappindicator3-0.1, pkexec | policykit-1
+Suggests: earlyoom, gnome-shell-extension-appindicator
+Filename: pool/main/r/riendas/riendas_0.4.0_all.deb
+Size: 75812
+MD5sum: 8e09327c3b165168cede6aca7932a4f8
+SHA1: d6a1e57a8688f1994f8c29e3bf2948acadf1d9a7
+SHA256: f900361578978859c8b0e59d4de51b9d82a2c23289e88c6a67cf49f23f7180a8
+SHA512: dca4bb93d570b0ed2beb90bb736e2bf31983aa1fba641f2f57a771d3161e346cac41e656ab8afee7722695d1ddda6bf026475abff28817fdf12ce9f7e0e7f8a3
+Homepage: https://github.com/sanjuli14/riendas
+Description: mantén a raya los procesos que se comen la PC
+ Mata procesos con todos sus hijos (por PID, nombre o puerto), pone límites
+ reales de RAM/CPU con cgroups v2 vía systemd de usuario (sin root), abre una
+ terminal limitada para agentes de IA y trae un vigilante en segundo plano
+ con reglas por proceso y modo de emergencia cuando la RAM se agota.
+ .
+ Pensado sobre todo para PCs con poca RAM: límites en % de la RAM total, zram
+ y protección del escritorio para que no se congele cuando falta memoria.
+ Agrupa varios programas (IDE, navegador, agente de IA) en grupos de trabajo
+ con un límite conjunto que se congelan y reanudan juntos, pregunta con
+ notificaciones antes de cerrar, detecta fugas de memoria y guarda un historial.
+ .
+ Incluye limpieza de cachés de desarrollo, papelera, apt, logs y swap, y una
+ interfaz en la terminal (python3-textual), una ventana GTK4/libadwaita para
+ configurarlo todo y un ícono en la bandeja del sistema.
+
