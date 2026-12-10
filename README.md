@@ -300,7 +300,7 @@ PYTHONPATH=. python3 tests/gui_smoke.py                 # prueba de humo de la v
 ```
 Para publicar una versión: cambia `__version__` en `riendas/__init__.py`, haz commit y luego
 ```bash
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.4.0 && git push origin v0.4.0
 ```
 GitHub Actions construye el `.deb`, lo prueba instalándolo en Debian 12, Debian 13 y Ubuntu 24.04, y crea el release con el `.deb` adjunto.
 
